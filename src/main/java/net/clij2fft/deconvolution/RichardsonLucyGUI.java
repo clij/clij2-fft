@@ -98,7 +98,6 @@ import javax.swing.JScrollPane;
 import java.awt.Component;
 import net.haesleinhuepf.clijx.imglib2cache.CellPlanner;
 import java.util.Locale;
-import net.haesleinhuepf.clij.CLIJ;
 import net.haesleinhuepf.clij2.CLIJ2;
 
 //Functional interface with three parameters and no return value
@@ -113,8 +112,8 @@ public class RichardsonLucyGUI extends JFrame {
 	RichardsonLucyModelController modelController;
 
 	// GPU limits for the cell planner, read in the background when the GUI opens
-	// the device chosen in the device list, "RTX" (CLIJ's default order) until the list is read
-	private String deviceName = "RTX";
+	// the device(s) chosen in the device list; null until the list is read
+	private DeviceChoice deviceChoice;
 	private volatile long gpuMemoryBytes, gpuMaxAllocationBytes;
 	// re-estimates the automatic cells; replaced once the controls exist
 	private Runnable replanCells = () -> {};
@@ -478,7 +477,7 @@ public class RichardsonLucyGUI extends JFrame {
         	public void actionPerformed(ActionEvent e) {
         		List<ImagePlus> beads = new ArrayList<>();
         		for (JComboBox<ImagePlus> combo : beadFields.all()) beads.add((ImagePlus) combo.getSelectedItem());
-        		modelController.setDeviceName(deviceName);
+        		setControllerDevice();
 
         		new Thread("Extract PSF Thread") {
         			@Override
@@ -699,9 +698,9 @@ public class RichardsonLucyGUI extends JFrame {
         gbc_lblDevice.gridy = 9;
         panel.add(lblDevice, gbc_lblDevice);
 
-        JComboBox<String> comboBoxDevice = new JComboBox<>();
-        comboBoxDevice.setToolTipText("OpenCL device for the deconvolution. Defaults to an RTX GPU, "
-            + "then any other GPU, then any other device such as a CPU.");
+        JComboBox<DeviceChoice> comboBoxDevice = new JComboBox<>();
+        comboBoxDevice.setToolTipText("OpenCL device for the deconvolution. Auto: the best GPU (a discrete one, then the most memory), "
+            + "and every GPU with the same name, which then share the cells; or one device of your choice.");
         comboBoxDevice.setEnabled(false);
         GridBagConstraints gbc_comboBoxDevice = new GridBagConstraints();
         gbc_comboBoxDevice.fill = GridBagConstraints.HORIZONTAL;
@@ -831,7 +830,7 @@ public class RichardsonLucyGUI extends JFrame {
             }
             long[] volume = { imp.getWidth(), imp.getHeight(), imp.getNSlices() };
             double budgetGB = ((Number) spinnerGpuMemory.getValue()).doubleValue();
-            String key = deviceName + " " + imp.getID() + " " + psfSource + " " + Arrays.toString(volume) + " " + Arrays.toString(psfSize) + " "
+            String key = (deviceChoice == null ? "" : deviceChoice.label) + " " + imp.getID() + " " + psfSource + " " + Arrays.toString(volume) + " " + Arrays.toString(psfSize) + " "
                 + budgetGB + " " + manual;
             if (key.equals(lastPlanKey[0])) return;
             lastPlanKey[0] = key;
@@ -879,29 +878,34 @@ public class RichardsonLucyGUI extends JFrame {
             s.addChangeListener(e -> replanCells.run());
         }
 
-        // open a device and read its limits, off the event thread (creating the OpenCL
-        // context takes a moment); the first call also fills the device list. CLIJ keeps
-        // one device open, so switching closes the previous one.
-        Consumer<String> readDevice = requested -> {
+        // open the chosen device and read its limits, off the event thread (creating the OpenCL
+        // context takes a moment); the first call (null) lists the devices and takes "Auto".
+        // CLIJ keeps one device open, so switching closes the previous one.
+        Consumer<DeviceChoice> readDevice = requested -> {
             comboBoxDevice.setEnabled(false);
             new Thread(() -> {
                 try {
-                    List<String> names = CLIJ.getAvailableDeviceNames();
-                    CLIJ2 clij2 = CLIJ2.getInstance(requested);
-                    String name = clij2.getGPUName();
+                    List<DeviceChoice> choices = requested == null ? DeviceChoice.choices(DeviceChoice.list()) : null;
+                    if (choices != null && choices.isEmpty()) throw new IllegalStateException("no OpenCL device found");
+                    DeviceChoice choice = requested != null ? requested : choices.get(0);
+                    CLIJ2 clij2 = CLIJ2.getInstance(choice.name);
                     long maxAllocation = clij2.getCLIJ().getClearCLContext().getDevice()
                         .getMaxMemoryAllocationSizeInBytes();
                     long total = clij2.getCLIJ().getGPUMemoryInBytes();
                     SwingUtilities.invokeLater(() -> {
-                        deviceName = name; // set first, so the selection below is not taken as a switch
-                        if (comboBoxDevice.getItemCount() == 0) {
-                            comboBoxDevice.setModel(new DefaultComboBoxModel<>(names.toArray(new String[0])));
+                        deviceChoice = choice; // set first, so the selection below is not taken as a switch
+                        if (choices != null) {
+                            comboBoxDevice.setModel(new DefaultComboBoxModel<>(choices.toArray(new DeviceChoice[0])));
                         }
-                        comboBoxDevice.setSelectedItem(name);
+                        comboBoxDevice.setSelectedItem(choice);
                         comboBoxDevice.setEnabled(true);
-                        textArea.section("Device: " + name);
+                        textArea.section("Device: " + choice.label);
                         textArea.info(String.format(Locale.ROOT, "%.1f GB, largest single buffer %.1f GB",
                             total / (double) (1L << 30), maxAllocation / (double) (1L << 30)));
+                        if (choice.indices.length > 1) {
+                            textArea.info(choice.indices.length + " devices share the cells, one cell each at a time; "
+                                + "GPU memory to use is per device.");
+                        }
                         gpuMaxAllocationBytes = maxAllocation;
                         gpuMemoryBytes = total;
                         // default to 80% of the GPU, or to the clij2fft.gpuMemoryGB system property
@@ -926,18 +930,18 @@ public class RichardsonLucyGUI extends JFrame {
                     textArea.warn(RichardsonLucyModelController.describeOpenCLFailure(ex));
                     textArea.warn("Cell sizes cannot be estimated without a device.");
                     SwingUtilities.invokeLater(() -> {
-                        comboBoxDevice.setSelectedItem(deviceName); // back to the device still in use
+                        if (deviceChoice != null) comboBoxDevice.setSelectedItem(deviceChoice); // back to the device still in use
                         comboBoxDevice.setEnabled(comboBoxDevice.getItemCount() > 0);
                     });
                 }
             }, "Device info").start();
         };
         comboBoxDevice.addItemListener(e -> {
-            if (e.getStateChange() == ItemEvent.SELECTED && !e.getItem().equals(deviceName)) {
-                readDevice.accept((String) e.getItem());
+            if (e.getStateChange() == ItemEvent.SELECTED && e.getItem() != deviceChoice) {
+                readDevice.accept((DeviceChoice) e.getItem());
             }
         });
-        readDevice.accept(deviceName);
+        readDevice.accept(null);
         
         btnRun.addActionListener(new ActionListener() {
         	public void actionPerformed(ActionEvent e) {
@@ -1000,7 +1004,7 @@ public class RichardsonLucyGUI extends JFrame {
                 modelController.setSigmaXY(sigmaXY);
                 modelController.setSigmaZ(sigmaZ);
                 modelController.setConfocalFactor(confocalFactor);
-                modelController.setDeviceName(deviceName);
+                setControllerDevice();
         		
         		System.out.println("run decon on "+imp.getTitle());
         		System.out.println("x spacing "+modelController.getXYSpacing());
@@ -1251,6 +1255,12 @@ public class RichardsonLucyGUI extends JFrame {
      * Writes one line describing the input image's dimensions to the status text.
      * Skips the image it described last, since refreshing the image list re-selects.
      */
+    /** Hands the chosen device(s) to the controller; CLIJ's default order until they are read. */
+    private void setControllerDevice() {
+        modelController.setDeviceName(deviceChoice == null ? "RTX" : deviceChoice.name);
+        modelController.setDeviceIndices(deviceChoice == null ? null : deviceChoice.indices);
+    }
+
     private static void describeInput(ImagePlus imp, LogPane log, ImagePlus[] lastDescribed) {
         if (imp == null || imp == lastDescribed[0]) return;
         lastDescribed[0] = imp;

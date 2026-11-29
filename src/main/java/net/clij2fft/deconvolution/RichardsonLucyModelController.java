@@ -43,6 +43,10 @@ import net.haesleinhuepf.clij.coremem.enums.NativeTypeEnum;
 import net.haesleinhuepf.clij2.CLIJ2;
 import net.haesleinhuepf.clijx.imglib2cache.Clij2RichardsonLucyImglib2Cache;
 import net.haesleinhuepf.clijx.imglib2cache.Lazy;
+import net.haesleinhuepf.clijx.parallel.CLIJxPool;
+import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ForkJoinPool;
 import net.haesleinhuepf.clijx.plugins.DeconvolveRichardsonLucyFFT;
 import net.imagej.ops.OpService;
 import net.imglib2.FinalDimensions;
@@ -103,6 +107,14 @@ public class RichardsonLucyModelController {
 	// the OpenCL device: a name from CLIJ's device list, or part of one; CLIJ takes the
 	// first device whose name contains it, else the first GPU, else the first device
 	String deviceName = "RTX";
+	// positions in CLIJ's device list of the devices cell mode runs on, one cell per device at
+	// a time; null until the GUI has read the devices, then cell mode uses CLIJxPool's default
+	int[] deviceIndices = null;
+
+	// the pool cell mode runs on, kept while the devices stay the same (a pool opens a GPU
+	// context per device)
+	private static CLIJxPool cellPool;
+	private static int[] cellPoolDevices;
 
 	RichardsonLucyModelController(OpService ops, LogService log, StatusService status) {
 		this.ops = ops;
@@ -116,6 +128,22 @@ public class RichardsonLucyModelController {
 
 	public void setDeviceName(String deviceName) {
 		this.deviceName = deviceName;
+	}
+
+	public void setDeviceIndices(int[] deviceIndices) {
+		this.deviceIndices = deviceIndices == null ? null : deviceIndices.clone();
+	}
+
+	/** A pool with one instance per device; the previous pool is shut down when the devices change. */
+	private static synchronized CLIJxPool cellPool(int[] devices) {
+		if (devices == null) return CLIJxPool.getInstance();
+		if (cellPool != null && Arrays.equals(cellPoolDevices, devices)) return cellPool;
+		if (cellPool != null) cellPool.shutdown();
+		int[] oneEach = new int[devices.length];
+		Arrays.fill(oneEach, 1);
+		cellPool = new CLIJxPool(devices, oneEach);
+		cellPoolDevices = devices.clone();
+		return cellPool;
 	}
 
 	/**
@@ -519,6 +547,32 @@ public class RichardsonLucyModelController {
 		}
 	}
 
+	/**
+	 * Computes every cell: one at a time on one device, else in parallel, one cell per
+	 * device at a time. The parallel stream runs in its own pool of that size, so cells
+	 * waiting for a device don't hold their memory meanwhile.
+	 */
+	private static void computeCells(CachedCellImg<FloatType, ?> cells, int devices) {
+		if (devices <= 1) {
+			cells.getCells().forEach(Cell::getData);
+			return;
+		}
+		ForkJoinPool workers = new ForkJoinPool(devices);
+		try {
+			workers.submit(() -> cells.getCells().parallelStream().forEach(Cell::getData)).get();
+		}
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new RuntimeException(e);
+		}
+		catch (ExecutionException e) {
+			throw e.getCause() instanceof RuntimeException ? (RuntimeException) e.getCause() : new RuntimeException(e.getCause());
+		}
+		finally {
+			workers.shutdown();
+		}
+	}
+
 	/** Cell mode: the volume is deconvolved cell by cell, each cell padded by the overlap. */
 	private ImagePlus deconvolveCells(RandomAccessibleInterval<FloatType> volume, Img psf, String label) {
 		log.info(label + "cell deconvolution, cell size " + this.xCellSize + " x " + this.yCellSize + " x " + this.zCellSize
@@ -531,9 +585,10 @@ public class RichardsonLucyModelController {
 		this.status.showStatus(0, numCells, label + "deconvolving " + numCells + " cells, " + iterations + " iterations");
 		
 		// create the version of clij2 RL that works on cells
+		CLIJxPool pool = cellPool(deviceIndices);
 		Clij2RichardsonLucyImglib2Cache<FloatType, ?, ?> op =
 				Clij2RichardsonLucyImglib2Cache.builder().rai(volume).psf(psf).overlap(10,10,10).numberOfIterations(iterations)
-				.regularizationFactor(regularizaitonFactor).build();
+				.regularizationFactor(regularizaitonFactor).useGPUPool(pool).build();
 		
 		op.setUpStatus(status, numCells);
 
@@ -543,7 +598,7 @@ public class RichardsonLucyModelController {
 		CachedCellImg<FloatType, ArrayDataAccess<FloatType>> decon = (CachedCellImg) Lazy.generate(volume,
 				new int[] { this.xCellSize, this.yCellSize, this.zCellSize },
 				new FloatType(), AccessFlags.setOf(AccessFlags.VOLATILE), op);
-		decon.getCells().forEach(Cell::getData);
+		computeCells(decon, pool.nInstances());
 		
 		// copy into a regular ImageJ image so the channels can be merged and saved
 		return ImageJFunctions.wrapFloat(decon, "Deconvolution").duplicate();

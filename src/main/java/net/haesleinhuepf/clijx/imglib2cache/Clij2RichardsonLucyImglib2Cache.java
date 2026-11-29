@@ -33,8 +33,9 @@
 package net.haesleinhuepf.clijx.imglib2cache;
 
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import net.haesleinhuepf.clijx.CLIJx;
@@ -69,11 +70,12 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 	private final long[] overlap;
 	protected StatusService status = null;
 	protected int total = -1;
-	protected int current = 0;
+	// cells started so far; cells may run in parallel, one per GPU
+	protected final AtomicInteger current = new AtomicInteger();
 	final int numberOfIterations;
 	final float regularizationFactor;
 	final boolean nonCirculant;
-	final Map<CLIJx, ClearCLBuffer> psfPushed = new HashMap<>(); // Keeps track of PSF pushed per CLIJ2 instance
+	final Map<CLIJx, ClearCLBuffer> psfPushed = new ConcurrentHashMap<>(); // Keeps track of PSF pushed per CLIJ2 instance
 	final CLIJxPool clijxPool;
 	final RandomAccessibleInterval<P> psf;
 
@@ -122,7 +124,7 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 	public void setUpStatus(StatusService status, int total) {
 		this.status = status;
 		this.total = total;
-		this.current = 0;
+		this.current.set(0);
 	}
 
 	/**
@@ -140,16 +142,16 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 	@SuppressWarnings("unchecked")
 	@Override
 	public void accept(final RandomAccessibleInterval<T> cell) {
+		// this cell's number, counting from 1
+		final int number = current.incrementAndGet();
 		try {
 			if (this.status != null) {
-				this.status.showStatus(current, total, "deconvolving cell " + current + " of " + total );
+				this.status.showStatus(number - 1, total, "deconvolving cell " + number + " of " + total );
 			}
-			
-			current = current + 1;
 			
 			System.out.println(" ");
 			System.out.println("========================================================");
-			System.out.println("deconvolving cell " + current + " of " + total);
+			System.out.println("deconvolving cell " + number + " of " + total);
 
 			// min and max of the cell we are computing values for
 			final long[] min = new long[]{cell.min(0), cell.min(1), cell.min(2)};
@@ -226,9 +228,8 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 				// does not truncate the result (it is converted to the cell type when copied)
 				output = clijx.create(input.getDimensions(), NativeTypeEnum.Float);
 
-				if (!psfPushed.containsKey(clijx)) {
-					psfPushed.put(clijx, clijx.push(psf)); // Push one psf buffer per CLIJ2 only
-				}
+				// Push one psf buffer per CLIJ2 only; each CLIJ2 is used by one cell at a time
+				psfPushed.computeIfAbsent(clijx, c -> c.push(psf));
 
 				DeconvolveRichardsonLucyFFT.deconvolveRichardsonLucyFFT(clijx, input, psfPushed.get(clijx), output, numberOfIterations, regularizationFactor, nonCirculant);
 
@@ -257,7 +258,7 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 
 		} catch (Exception e) {
 			// stop the run: otherwise the cell stays empty and the next one is tried
-			throw new CellFailedException("cell " + current + " of " + total, e);
+			throw new CellFailedException("cell " + number + " of " + total, e);
 		}
 	}
 
