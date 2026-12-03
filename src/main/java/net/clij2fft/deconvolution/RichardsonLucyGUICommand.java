@@ -60,7 +60,13 @@ public class RichardsonLucyGUICommand<T extends RealType<T> & NativeType<T>> imp
 	@Parameter
 	UIService ui;
 
-	private static RichardsonLucyGUI dialog = null;
+	// the window, once opened; volatile, since code driving the GUI may read it from any thread
+	private static volatile RichardsonLucyGUI dialog = null;
+
+	/** The deconvolution window, or null if it hasn't been opened yet. */
+	public static RichardsonLucyGUI getOpenGUI() {
+		return dialog;
+	}
 
 	@Override
 	public void run() {

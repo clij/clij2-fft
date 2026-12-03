@@ -42,7 +42,11 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.util.Arrays;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JComboBox;
@@ -114,6 +118,13 @@ public class RichardsonLucyGUI extends JFrame {
 	// GPU limits for the cell planner, read in the background when the GUI opens
 	// the device(s) chosen in the device list; null until the list is read
 	private DeviceChoice deviceChoice;
+
+	// for driving the GUI from code: the settings by name, the log, the Run button, and
+	// whether a deconvolution started by Run is still going
+	private final Map<String, Setting> settings = new LinkedHashMap<>();
+	private LogPane logPane;
+	private JButton runButton;
+	private volatile boolean running;
 	private volatile long gpuMemoryBytes, gpuMaxAllocationBytes;
 	// re-estimates the automatic cells; replaced once the controls exist
 	private Runnable replanCells = () -> {};
@@ -124,6 +135,7 @@ public class RichardsonLucyGUI extends JFrame {
 	private ChannelFields<JSpinner> wavelengthFields, sigmaXYFields, sigmaZFields;
 
 	public void initiateModel(OpService ops, LogService log, StatusService status) {
+		logPane.setLogService(log);
 		this.modelController = new RichardsonLucyModelController(ops, log, this.statusService);
 	}
 	
@@ -517,6 +529,7 @@ public class RichardsonLucyGUI extends JFrame {
         panel2.add(progressBar, gbc_progressBar);
         
         LogPane textArea = new LogPane();
+        logPane = textArea;
 
         // Wrap the log in a scroll pane
         JScrollPane scrollPane = new JScrollPane(textArea);
@@ -646,6 +659,7 @@ public class RichardsonLucyGUI extends JFrame {
         spinnerRegularizationFactor.setEditor(editorFloat);
         
         JButton btnRun = new JButton("Run");
+        runButton = btnRun;
         btnRun.setToolTipText("Deconvolve the input image with the PSF from the selected tab");
                 
         // cells (tiles) are planned automatically from the image, PSF and GPU memory;
@@ -942,6 +956,42 @@ public class RichardsonLucyGUI extends JFrame {
             }
         });
         readDevice.accept(null);
+
+        // the settings, by name, for driving the GUI from code (see getSettings, setSetting)
+        addSetting("input", "Input image (title)", () -> title(comboBoxInput.getSelectedItem()),
+            v -> selectImage(comboBoxInput, v));
+        addSetting("psf_type", "PSF tab: Measured, Gibson-Lanni, Gaussian or From beads",
+            () -> tabbedPane.getTitleAt(tabbedPane.getSelectedIndex()), v -> selectTab(tabbedPane, v));
+        addSetting("psf_images", "Measured PSF image per channel (titles)", () -> titles(psfFields.all()),
+            v -> perChannel(psfFields.all(), v, (combo, x) -> selectImage(combo, x)));
+        addSetting("bead_images", "Bead image per channel (titles)", () -> titles(beadFields.all()),
+            v -> perChannel(beadFields.all(), v, (combo, x) -> selectImage(combo, x)));
+        addSetting("wavelengths_um", "Gibson-Lanni emission wavelength per channel (μm)",
+            () -> values(wavelengthFields.all()), v -> perChannel(wavelengthFields.all(), v, RichardsonLucyGUI::setNumber));
+        addSpinner("xy_spacing_um", "Gibson-Lanni XY spacing (μm)", spinner);
+        addSpinner("z_spacing_um", "Gibson-Lanni Z spacing (μm)", spinnerZSpacing);
+        addSpinner("numerical_aperture", "Gibson-Lanni numerical aperture", spinnerNA);
+        addSpinner("ri_immersion", "Gibson-Lanni refractive index of the immersion medium", spinnerRiImmersion);
+        addSpinner("ri_sample", "Gibson-Lanni refractive index of the sample", spinnerRiSample);
+        addSpinner("psf_depth_um", "Gibson-Lanni PSF depth (μm)", spinnerPSFDepth);
+        addSpinner("psf_xy_size", "Gibson-Lanni PSF XY size (px)", spinnerXYSize);
+        addSpinner("psf_z_size", "Gibson-Lanni PSF Z size (px)", spinnerZSize);
+        addSpinner("confocal_factor", "Gibson-Lanni confocal factor", spinnerConfocalFactor);
+        addSetting("sigma_xy", "Gaussian PSF sigma in XY per channel (px)", () -> values(sigmaXYFields.all()),
+            v -> perChannel(sigmaXYFields.all(), v, RichardsonLucyGUI::setNumber));
+        addSetting("sigma_z", "Gaussian PSF sigma in Z per channel (px)", () -> values(sigmaZFields.all()),
+            v -> perChannel(sigmaZFields.all(), v, RichardsonLucyGUI::setNumber));
+        addSpinner("iterations", "Richardson-Lucy iterations", spinnerIterations);
+        addSpinner("regularization", "Total variation regularization factor (0 = off)", spinnerRegularizationFactor);
+        addSetting("device", "OpenCL device(s), as listed in the device list", () -> String.valueOf(comboBoxDevice.getSelectedItem()),
+            v -> selectByLabel(comboBoxDevice, v));
+        addSetting("gpu_memory_gb", "GPU memory the automatic cells may use (GB, per device)", () -> spinnerGpuMemory.getValue(),
+            v -> setNumber(spinnerGpuMemory, v));
+        addSetting("manual_cells", "Use the cell size below instead of the automatic one (true/false)",
+            () -> chckbxManualCells.isSelected(), v -> chckbxManualCells.setSelected(toBoolean(v)));
+        addSetting("cell_size", "Cell size x, y, z (px); shows the automatic size unless manual_cells",
+            () -> values(Arrays.asList(cellSpinners)), v -> perChannel(Arrays.asList(cellSpinners), v, RichardsonLucyGUI::setNumber));
+        addSetting("cells", "Number of cells Run will use (read only)", () -> lblCellCount.getText(), null);
         
         btnRun.addActionListener(new ActionListener() {
         	public void actionPerformed(ActionEvent e) {
@@ -1100,6 +1150,7 @@ public class RichardsonLucyGUI extends JFrame {
 
         		// switching the device closes the one in use, so not while it runs
         		comboBoxDevice.setEnabled(false);
+        		running = true;
         		new Thread("Deconvolution Thread") {
         			@Override
         			public void run() {
@@ -1107,6 +1158,7 @@ public class RichardsonLucyGUI extends JFrame {
         					modelController.runDeconvolution(imp, psfImgs);
         				}
         				finally {
+        					running = false;
         					SwingUtilities.invokeLater(() -> comboBoxDevice.setEnabled(comboBoxDevice.getItemCount() > 0));
         				}
         			}
@@ -1251,16 +1303,217 @@ public class RichardsonLucyGUI extends JFrame {
         return s;
     }
 
+    // ---- driving the GUI from code (scripts, AI tools); everything runs on the event thread ----
+
+    /** Current value of every setting, by name, in the order of the GUI. */
+    public Map<String, Object> getSettings() {
+        return onEdt(() -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            settings.forEach((name, s) -> out.put(name, s.get.get()));
+            return out;
+        });
+    }
+
+    /** What each setting is, by name. */
+    public Map<String, String> getSettingDescriptions() {
+        Map<String, String> out = new LinkedHashMap<>();
+        settings.forEach((name, s) -> out.put(name, s.description));
+        return out;
+    }
+
     /**
-     * Writes one line describing the input image's dimensions to the status text.
-     * Skips the image it described last, since refreshing the image list re-selects.
+     * Sets a setting as a person would in the GUI, so the window shows it. A per-channel
+     * setting takes a list, or one value for every channel.
+     *
+     * @throws IllegalArgumentException for an unknown or read-only setting, or a value it can't take
      */
+    public void setSetting(String name, Object value) {
+        Setting s = settings.get(name);
+        if (s == null) throw new IllegalArgumentException("No setting '" + name + "'; settings: " + settings.keySet());
+        if (s.set == null) throw new IllegalArgumentException("Setting '" + name + "' is read only");
+        onEdt(() -> {
+            s.set.accept(value);
+            return null;
+        });
+    }
+
+    /** Presses Run, as a person would; returns at once. See {@link #isRunning()} and the log. */
+    public void pressRun() {
+        onEdt(() -> {
+            runButton.doClick();
+            return null;
+        });
+    }
+
+    /** Whether a deconvolution started by Run is still going. */
+    public boolean isRunning() {
+        return running;
+    }
+
+    /** The number of messages in the GUI's log so far. */
+    public int getLogLineCount() {
+        return logPane.lineCount();
+    }
+
+    /** The GUI's log messages from {@code fromLine} (counting from 0) on. */
+    public List<String> getLog(int fromLine) {
+        return logPane.lines(fromLine);
+    }
+
+    private static final class Setting {
+        final String description;
+        final Supplier<Object> get;
+        final Consumer<Object> set; // null: read only
+
+        Setting(String description, Supplier<Object> get, Consumer<Object> set) {
+            this.description = description;
+            this.get = get;
+            this.set = set;
+        }
+    }
+
+    private void addSetting(String name, String description, Supplier<Object> get, Consumer<Object> set) {
+        settings.put(name, new Setting(description, get, set));
+    }
+
+    private void addSpinner(String name, String description, JSpinner spinner) {
+        addSetting(name, description, spinner::getValue, v -> setNumber(spinner, v));
+    }
+
+    private static <T> T onEdt(Supplier<T> task) {
+        if (SwingUtilities.isEventDispatchThread()) return task.get();
+        Object[] result = { null };
+        RuntimeException[] failure = { null };
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    result[0] = task.get();
+                }
+                catch (RuntimeException e) {
+                    failure[0] = e;
+                }
+            });
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+        catch (java.lang.reflect.InvocationTargetException e) {
+            throw new IllegalStateException(e.getCause());
+        }
+        if (failure[0] != null) throw failure[0];
+        @SuppressWarnings("unchecked")
+        T t = (T) result[0];
+        return t;
+    }
+
+    private static String title(Object image) {
+        return image instanceof ImagePlus ? ((ImagePlus) image).getTitle() : null;
+    }
+
+    private static List<String> titles(List<JComboBox<ImagePlus>> combos) {
+        List<String> out = new ArrayList<>();
+        for (JComboBox<ImagePlus> c : combos) out.add(title(c.getSelectedItem()));
+        return out;
+    }
+
+    private static List<Object> values(List<JSpinner> spinners) {
+        List<Object> out = new ArrayList<>();
+        for (JSpinner s : spinners) out.add(s.getValue());
+        return out;
+    }
+
+    /** Applies a list to the fields in order, or one value to all of them. */
+    private static <C> void perChannel(List<C> fields, Object value, BiConsumer<C, Object> set) {
+        if (value instanceof List) {
+            List<?> list = (List<?>) value;
+            if (list.size() != fields.size()) {
+                throw new IllegalArgumentException("Expected " + fields.size() + " values, got " + list.size());
+            }
+            for (int i = 0; i < list.size(); i++) set.accept(fields.get(i), list.get(i));
+        }
+        else {
+            for (C field : fields) set.accept(field, value);
+        }
+    }
+
+    private static void setNumber(JSpinner spinner, Object value) {
+        double v;
+        try {
+            v = value instanceof Number ? ((Number) value).doubleValue() : Double.parseDouble(String.valueOf(value).trim());
+        }
+        catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Not a number: " + value);
+        }
+        Object current = spinner.getValue();
+        Object typed = current instanceof Integer ? (Object) (int) Math.round(v)
+            : current instanceof Float ? (Object) (float) v : (Object) v;
+        // the spinner's model only enforces its range for typed input, so check it here
+        if (spinner.getModel() instanceof SpinnerNumberModel) {
+            SpinnerNumberModel m = (SpinnerNumberModel) spinner.getModel();
+            double min = m.getMinimum() == null ? Double.NEGATIVE_INFINITY : ((Number) m.getMinimum()).doubleValue();
+            double max = m.getMaximum() == null ? Double.POSITIVE_INFINITY : ((Number) m.getMaximum()).doubleValue();
+            if (v < min || v > max) {
+                throw new IllegalArgumentException("Value " + value + " out of range [" + m.getMinimum() + ", " + m.getMaximum() + "]");
+            }
+        }
+        try {
+            spinner.setValue(typed);
+        }
+        catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Value " + value + " out of range");
+        }
+    }
+
+    private static boolean toBoolean(Object value) {
+        if (value instanceof Boolean) return (Boolean) value;
+        String s = String.valueOf(value).trim().toLowerCase(Locale.ROOT);
+        if (s.equals("true")) return true;
+        if (s.equals("false")) return false;
+        throw new IllegalArgumentException("Not true or false: " + value);
+    }
+
+    private static void selectImage(JComboBox<?> combo, Object title) {
+        for (int i = 0; i < combo.getItemCount(); i++) {
+            Object item = combo.getItemAt(i);
+            if (item instanceof ImagePlus && ((ImagePlus) item).getTitle().equals(String.valueOf(title))) {
+                combo.setSelectedIndex(i);
+                return;
+            }
+        }
+        throw new IllegalArgumentException("No open image titled '" + title + "'");
+    }
+
+    private static void selectByLabel(JComboBox<?> combo, Object label) {
+        for (int i = 0; i < combo.getItemCount(); i++) {
+            if (String.valueOf(combo.getItemAt(i)).equalsIgnoreCase(String.valueOf(label).trim())) {
+                combo.setSelectedIndex(i);
+                return;
+            }
+        }
+        throw new IllegalArgumentException("No choice '" + label + "'");
+    }
+
+    private static void selectTab(JTabbedPane tabs, Object title) {
+        for (int i = 0; i < tabs.getTabCount(); i++) {
+            if (tabs.getTitleAt(i).equalsIgnoreCase(String.valueOf(title).trim())) {
+                tabs.setSelectedIndex(i);
+                return;
+            }
+        }
+        throw new IllegalArgumentException("No PSF tab '" + title + "'");
+    }
+
     /** Hands the chosen device(s) to the controller; CLIJ's default order until they are read. */
     private void setControllerDevice() {
         modelController.setDeviceName(deviceChoice == null ? "RTX" : deviceChoice.name);
         modelController.setDeviceIndices(deviceChoice == null ? null : deviceChoice.indices);
     }
 
+    /**
+     * Writes one line describing the input image's dimensions to the status text.
+     * Skips the image it described last, since refreshing the image list re-selects.
+     */
     private static void describeInput(ImagePlus imp, LogPane log, ImagePlus[] lastDescribed) {
         if (imp == null || imp == lastDescribed[0]) return;
         lastDescribed[0] = imp;

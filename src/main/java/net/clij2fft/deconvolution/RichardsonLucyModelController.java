@@ -45,6 +45,7 @@ import net.haesleinhuepf.clijx.imglib2cache.Clij2RichardsonLucyImglib2Cache;
 import net.haesleinhuepf.clijx.imglib2cache.Lazy;
 import net.haesleinhuepf.clijx.parallel.CLIJxPool;
 import java.util.Arrays;
+import java.util.function.Consumer;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import net.haesleinhuepf.clijx.plugins.DeconvolveRichardsonLucyFFT;
@@ -111,6 +112,8 @@ public class RichardsonLucyModelController {
 	// a time; null until the GUI has read the devices, then cell mode uses CLIJxPool's default
 	int[] deviceIndices = null;
 
+	private volatile Consumer<String> warningListener;
+
 	// the pool cell mode runs on, kept while the devices stay the same (a pool opens a GPU
 	// context per device)
 	private static CLIJxPool cellPool;
@@ -128,6 +131,17 @@ public class RichardsonLucyModelController {
 
 	public void setDeviceName(String deviceName) {
 		this.deviceName = deviceName;
+	}
+
+	/** Also tells {@code listener} every warning, for example so a command can report why a run failed. */
+	public void setWarningListener(Consumer<String> listener) {
+		this.warningListener = listener;
+	}
+
+	private void warn(String message) {
+		status.warn(message);
+		Consumer<String> listener = warningListener;
+		if (listener != null) listener.accept(message);
 	}
 
 	public void setDeviceIndices(int[] deviceIndices) {
@@ -155,7 +169,7 @@ public class RichardsonLucyModelController {
 			return CLIJ2.getInstance(deviceName);
 		}
 		catch (Exception | LinkageError e) {
-			status.warn(describeOpenCLFailure(e));
+			warn(describeOpenCLFailure(e));
 			return null;
 		}
 	}
@@ -438,18 +452,30 @@ public class RichardsonLucyModelController {
 	 * volume, channel c with {@code psfs[c]}, and shows the channels merged into one image.
 	 */
 	public void runDeconvolution(ImagePlus imp, Img[] psfs) {
+		ImagePlus out = deconvolve(imp, psfs);
+		if (out != null) out.show();
+		// reset progress
+		this.status.showStatus(0, 2, "");
+	}
+
+	/**
+	 * Deconvolves every channel of {@code imp} (first time point only) as its own 3D
+	 * volume, channel c with {@code psfs[c]}, and returns the channels merged into one
+	 * image, not shown; null, after a warning in the log, when it can't.
+	 */
+	public ImagePlus deconvolve(ImagePlus imp, Img[] psfs) {
 
 		CLIJ2 clij2 = getCLIJ2();
-		if (clij2 == null) return;
+		if (clij2 == null) return null;
 		this.status.showStatus(0, 2, "Using device "+clij2.getGPUName());
 
 		int nChannels = imp.getNChannels();
 		if (imp.getNFrames() > 1) {
-			this.status.warn("Only the first of " + imp.getNFrames() + " time points is deconvolved.");
+			warn("Only the first of " + imp.getNFrames() + " time points is deconvolved.");
 		}
 		if (psfs.length < nChannels) {
-			this.status.warn("Got " + psfs.length + " PSFs for " + nChannels + " channels; stopping.");
-			return;
+			warn("Got " + psfs.length + " PSFs for " + nChannels + " channels; stopping.");
+			return null;
 		}
 
 		// a float view of the image, no copy; ImageJFunctions drops singleton
@@ -461,9 +487,9 @@ public class RichardsonLucyModelController {
 		for (int c = 0; c < nChannels; c++) {
 			RandomAccessibleInterval<FloatType> channel = nChannels > 1 ? Views.hyperSlice(all, 2, c) : all;
 			if (channel.numDimensions() != 3) {
-				this.status.warn("Expected a 3D volume per channel but got " + channel.numDimensions()
+				warn("Expected a 3D volume per channel but got " + channel.numDimensions()
 					+ " dimensions; stopping.");
-				return;
+				return null;
 			}
 			String label = nChannels > 1 ? "Channel " + (c + 1) + " of " + nChannels + ": " : "";
 			try {
@@ -472,9 +498,9 @@ public class RichardsonLucyModelController {
 			}
 			catch (RuntimeException e) {
 				e.printStackTrace();
-				this.status.warn(label + describeRunFailure(e));
+				warn(label + describeRunFailure(e));
 				for (int done = 0; done < c; done++) outputs[done].close();
-				return;
+				return null;
 			}
 			// ImageJFunctions and CLIJ may label the third axis of a 3D result as channels;
 			// it is z, which the channel merge below relies on
@@ -510,10 +536,7 @@ public class RichardsonLucyModelController {
 			}
 			out.resetDisplayRange();
 		}
-		out.show();
-
-		// reset progress
-		this.status.showStatus(0, 2, "");
+		return out;
 	}
 
 	/** A float view of the image without copying it (ImageJFunctions.wrapFloat only wraps 32-bit). */

@@ -33,6 +33,12 @@
 
 package net.clij2fft.deconvolution;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import org.scijava.log.LogService;
+
 import java.awt.Color;
 
 import javax.swing.JTextPane;
@@ -55,6 +61,12 @@ public class LogPane extends JTextPane {
 	private final SimpleAttributeSet plain = new SimpleAttributeSet();
 	private final SimpleAttributeSet warning = new SimpleAttributeSet();
 
+	// every message as text, in order, for reading the log from code: a heading as
+	// "## title", a warning as "WARNING: message"
+	private final List<String> lines = Collections.synchronizedList(new ArrayList<>());
+	// when set, every message also goes to Fiji's log
+	private volatile LogService logService;
+
 	public LogPane() {
 		setEditable(false);
 		StyleConstants.setBold(heading, true);
@@ -62,8 +74,26 @@ public class LogPane extends JTextPane {
 		StyleConstants.setForeground(warning, WARNING);
 	}
 
+	/** Also sends every message to {@code logService}, so Fiji's log has it too. */
+	public void setLogService(LogService logService) {
+		this.logService = logService;
+	}
+
+	/** The number of messages so far. */
+	public int lineCount() {
+		return lines.size();
+	}
+
+	/** The messages from {@code from} (counting from 0) on. */
+	public List<String> lines(int from) {
+		synchronized (lines) {
+			return new ArrayList<>(lines.subList(Math.max(0, Math.min(from, lines.size())), lines.size()));
+		}
+	}
+
 	/** Starts a new section: a blank line (unless the log is empty), then a heading. */
 	public void section(String title) {
+		record("## " + title);
 		onEdt(() -> {
 			if (getDocument().getLength() > 0) append("\n", plain);
 			append(title + "\n", heading);
@@ -71,11 +101,19 @@ public class LogPane extends JTextPane {
 	}
 
 	public void info(String message) {
+		record(message);
 		onEdt(() -> append(message + "\n", plain));
 	}
 
 	public void warn(String message) {
+		record("WARNING: " + message);
 		onEdt(() -> append(message + "\n", warning));
+	}
+
+	private void record(String line) {
+		lines.add(line);
+		LogService log = logService;
+		if (log != null) log.info("Deconvolution: " + line);
 	}
 
 	private void append(String text, SimpleAttributeSet style) {
