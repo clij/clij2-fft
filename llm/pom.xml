@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>org.scijava</groupId>
+		<artifactId>pom-scijava</artifactId>
+		<version>43.0.0</version>
+		<relativePath />
+	</parent>
+
+	<groupId>net.haesleinhuepf</groupId>
+	<artifactId>clij2-fft-llm</artifactId>
+	<version>0.1.0-SNAPSHOT</version>
+
+	<name>clij2-fft-llm</name>
+	<description>Tools and a guide that let AI assistants in Fiji (Fiji AI Connect) drive the clij2-fft deconvolution</description>
+	<url>https://github.com/clij/clij2-fft</url>
+	<inceptionYear>2026</inceptionYear>
+	<organization>
+		<name>MPI CBG</name>
+		<url>http://www.mpi-cbg.de</url>
+	</organization>
+	<licenses>
+		<license>
+			<name>Simplified BSD License</name>
+			<distribution>repo</distribution>
+		</license>
+	</licenses>
+
+	<developers>
+		<developer>
+			<id>bnorthan</id>
+			<name>Brian Northan</name>
+			<url>http://truenorth-ia.com</url>
+			<roles>
+				<role>developer</role>
+			</roles>
+		</developer>
+	</developers>
+
+	<contributors>
+		<contributor>
+			<name>None</name>
+		</contributor>
+	</contributors>
+
+	<mailingLists>
+		<mailingList>
+			<name>ImageSc Forum</name>
+			<archive>http://forum.image.sc/</archive>
+		</mailingList>
+	</mailingLists>
+
+	<scm>
+		<connection>scm:git:https://github.com/clij/clij2-fft</connection>
+		<developerConnection>scm:git:git@github.com:clij/clij2-fft.git</developerConnection>
+		<tag>HEAD</tag>
+		<url>https://github.com/clij/clij2-fft</url>
+	</scm>
+
+	<issueManagement>
+		<system>GitHub Issues</system>
+		<url>https://github.com/clij/clij2-fft/issues</url>
+	</issueManagement>
+
+	<ciManagement>
+		<system>GitHub Actions</system>
+		<url>https://github.com/clij/clij2-fft/actions</url>
+	</ciManagement>
+
+	<properties>
+		<package-name>net.clij2fft.llm</package-name>
+		<license.licenseName>bsd_3</license.licenseName>
+		<license.copyrightOwners>Brian Northan</license.copyrightOwners>
+		<!-- fiji-llm is built for Java 17 -->
+		<scijava.jvm.version>17</scijava.jvm.version>
+		<clij2-fft_.version>2.2.0.23-SNAPSHOT</clij2-fft_.version>
+		<fiji-llm.version>0.2.0-SNAPSHOT</fiji-llm.version>
+		<langchain4j.version>1.21.0</langchain4j.version>
+	</properties>
+
+	<!-- Everything is provided by Fiji: clij2-fft from the clijx-deconvolution update site,
+	     fiji-llm and langchain4j from the Fiji AI Connect update site. -->
+	<dependencies>
+		<dependency>
+			<groupId>net.haesleinhuepf</groupId>
+			<artifactId>clij2-fft_</artifactId>
+			<version>${clij2-fft_.version}</version>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>sc.fiji</groupId>
+			<artifactId>fiji-llm</artifactId>
+			<version>${fiji-llm.version}</version>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>dev.langchain4j</groupId>
+			<artifactId>langchain4j-core</artifactId>
+			<version>${langchain4j.version}</version>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.google.code.gson</groupId>
+			<artifactId>gson</artifactId>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.scijava</groupId>
+			<artifactId>scijava-common</artifactId>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>net.imagej</groupId>
+			<artifactId>ij</artifactId>
+			<scope>provided</scope>
+		</dependency>
+	</dependencies>
+
+	<repositories>
+		<repository>
+			<id>scijava.public</id>
+			<url>https://maven.scijava.org/content/groups/public</url>
+		</repository>
+	</repositories>
+</project>

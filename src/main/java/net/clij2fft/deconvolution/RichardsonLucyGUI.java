@@ -44,6 +44,7 @@ import java.awt.Font;
 import java.util.Arrays;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -129,6 +130,11 @@ public class RichardsonLucyGUI extends JFrame {
 	// re-estimates the automatic cells; replaced once the controls exist
 	private Runnable replanCells = () -> {};
 	private Runnable replanCellsAndLog = () -> {};
+	// hands the settings to the controller and makes one PSF per input channel from the
+	// chosen PSF tab; null, after a warning, when it can't. Replaced once the controls exist
+	private Function<ImagePlus, Img[]> makePsfs = imp -> null;
+	// makes the PSFs for the chosen input without deconvolving (see previewPSF)
+	private Supplier<Boolean> previewPsfs = () -> false;
 
 	// one field per input channel on each PSF tab (see setPsfChannels)
 	private ChannelFields<JComboBox<ImagePlus>> psfFields, beadFields;
@@ -993,32 +999,10 @@ public class RichardsonLucyGUI extends JFrame {
             () -> values(Arrays.asList(cellSpinners)), v -> perChannel(Arrays.asList(cellSpinners), v, RichardsonLucyGUI::setNumber));
         addSetting("cells", "Number of cells Run will use (read only)", () -> lblCellCount.getText(), null);
         
-        btnRun.addActionListener(new ActionListener() {
-        	public void actionPerformed(ActionEvent e) {
-        		ImagePlus imp = (ImagePlus)comboBoxInput.getSelectedItem();
-        		if (imp == null) {
-        			textArea.warn("Choose an input image.");
-        			return;
-        		}
-        		// a pending re-plan decides whether Run uses cells: do it now
-        		if (replanTimer.isRunning()) {
-        			replanTimer.stop();
-        			replanCellsAndLog.run();
-        			updateCellCount.run();
-        		}
-        		
+        makePsfs = imp -> {
         		   // Get values from GUI components
                 int iterations = (int) spinnerIterations.getValue();
                 float regularizationFactor = ((Number) spinnerRegularizationFactor.getValue()).floatValue();
-                // manual: always cells of the typed size. Auto: cells only if the plan needs them;
-                // with no plan (GPU not read yet, or a bead PSF) run in one piece and say so
-                boolean useCells;
-                if (chckbxManualCells.isSelected()) useCells = true;
-                else if (currentPlan[0] == null) {
-                    useCells = false;
-                    textArea.warn("No automatic cell plan for this PSF yet; running the volume in one piece.");
-                }
-                else useCells = currentPlan[0].needsCells() || !currentPlan[0].feasible;
                 int xCellSize = (int) cellSpinners[0].getValue();
                 int yCellSize = (int) cellSpinners[1].getValue();
                 int zCellSize = (int) cellSpinners[2].getValue();
@@ -1038,7 +1022,6 @@ public class RichardsonLucyGUI extends JFrame {
                 // Update model using setters
                 modelController.setIterations(iterations);
                 modelController.setRegularizaitonFactor(regularizationFactor);
-                modelController.setUseCells(useCells);
                 modelController.setXCellSize(xCellSize);
                 modelController.setYCellSize(yCellSize);
                 modelController.setzCellSize(zCellSize);
@@ -1055,17 +1038,12 @@ public class RichardsonLucyGUI extends JFrame {
                 modelController.setSigmaZ(sigmaZ);
                 modelController.setConfocalFactor(confocalFactor);
                 setControllerDevice();
-        		
-        		System.out.println("run decon on "+imp.getTitle());
-        		System.out.println("x spacing "+modelController.getXYSpacing());
-        		System.out.println("PSF Tab "+tabbedPane.getSelectedIndex());
-        		
+
         		PSFTypeEnum psfType;
         		final int nChannels = imp.getNChannels();
         		final Img[] psfImgs = new Img[nChannels];
         		setPsfChannels(nChannels);
         		String ch = nChannels > 1 ? "Channel %d " : "";
-        		textArea.section("Run");
 
         		if (tabbedPane.getSelectedIndex()==0) {
         			psfType = PSFTypeEnum.MEASURED_SINGLE_BEAD;
@@ -1074,7 +1052,7 @@ public class RichardsonLucyGUI extends JFrame {
         				ImagePlus p = (ImagePlus) psfFields.get(c).getSelectedItem();
         				if (p == null) {
         					textArea.warn("Choose a PSF for channel " + (c + 1) + ".");
-        					return;
+        					return null;
         				}
         				distinct.add(p);
         				String which = p.getTitle();
@@ -1130,7 +1108,7 @@ public class RichardsonLucyGUI extends JFrame {
         				ImagePlus b = (ImagePlus) beadFields.get(c).getSelectedItem();
         				if (b == null) {
         					textArea.warn("Choose a bead image for channel " + (c + 1) + ".");
-        					return;
+        					return null;
         				}
         				distinct.add(b);
         				textArea.info(String.format(ch + "PSF extracted from beads %s",
@@ -1138,7 +1116,7 @@ public class RichardsonLucyGUI extends JFrame {
         				psfImgs[c] = modelController.computePSF(psfType, ImageJFunctions.wrap(b));
         				if (psfImgs[c] == null) {
         					textArea.warn("Could not extract a PSF from " + b.getTitle() + ".");
-        					return;
+        					return null;
         				}
         			}
         			if (nChannels > 1 && distinct.size() == 1) {
@@ -1147,6 +1125,50 @@ public class RichardsonLucyGUI extends JFrame {
         		}
 
         		modelController.setPSFType(psfType);
+        		return psfImgs;
+        };
+
+        previewPsfs = () -> {
+            ImagePlus imp = (ImagePlus) comboBoxInput.getSelectedItem();
+            if (imp == null) {
+                textArea.warn("Choose an input image.");
+                return false;
+            }
+            textArea.section("PSF preview");
+            return makePsfs.apply(imp) != null;
+        };
+
+        btnRun.addActionListener(new ActionListener() {
+        	public void actionPerformed(ActionEvent e) {
+        		ImagePlus imp = (ImagePlus)comboBoxInput.getSelectedItem();
+        		if (imp == null) {
+        			textArea.warn("Choose an input image.");
+        			return;
+        		}
+        		// a pending re-plan decides whether Run uses cells: do it now
+        		if (replanTimer.isRunning()) {
+        			replanTimer.stop();
+        			replanCellsAndLog.run();
+        			updateCellCount.run();
+        		}
+        		
+                // manual: always cells of the typed size. Auto: cells only if the plan needs them;
+                // with no plan (GPU not read yet, or a bead PSF) run in one piece and say so
+                boolean useCells;
+                if (chckbxManualCells.isSelected()) useCells = true;
+                else if (currentPlan[0] == null) {
+                    useCells = false;
+                    textArea.warn("No automatic cell plan for this PSF yet; running the volume in one piece.");
+                }
+                else useCells = currentPlan[0].needsCells() || !currentPlan[0].feasible;
+                modelController.setUseCells(useCells);
+        		textArea.section("Run");
+        		final Img[] psfImgs = makePsfs.apply(imp);
+        		if (psfImgs == null) return;
+        		
+        		System.out.println("run decon on "+imp.getTitle());
+        		System.out.println("x spacing "+modelController.getXYSpacing());
+        		System.out.println("PSF Tab "+tabbedPane.getSelectedIndex());
 
         		// switching the device closes the one in use, so not while it runs
         		comboBoxDevice.setEnabled(false);
@@ -1343,6 +1365,18 @@ public class RichardsonLucyGUI extends JFrame {
             runButton.doClick();
             return null;
         });
+    }
+
+    /**
+     * Makes the PSF(s) Run would use, one per input channel from the chosen PSF tab, without
+     * deconvolving. Computed PSFs open as images; a measured PSF is already open. Returns
+     * whether it could; when not, the log says why.
+     *
+     * @throws IllegalStateException while a deconvolution is running
+     */
+    public boolean previewPSF() {
+        if (running) throw new IllegalStateException("A deconvolution is running; preview the PSF when it is done");
+        return onEdt(previewPsfs);
     }
 
     /** Whether a deconvolution started by Run is still going. */

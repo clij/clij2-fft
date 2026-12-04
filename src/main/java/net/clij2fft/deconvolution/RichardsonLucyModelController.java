@@ -372,8 +372,8 @@ public class RichardsonLucyModelController {
 				}
 			}
 			
-			ImageJFunctions.show(psf);
-			
+			ImageJFunctions.show(psf, "Gibson-Lanni PSF");
+
 			return psf;
 	
 		}
