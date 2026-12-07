@@ -258,7 +258,8 @@ jobs:
 
   commit-natives:
     needs: build-natives
-    runs-on: ubuntu-latest
+    # macOS for lipo, which merges the two Mac builds into one universal library for Python
+    runs-on: macos-latest
     # Only commit if natives were built and we're on a main branch
     if: |
       always() && 
@@ -287,6 +288,11 @@ jobs:
             cp -r "$artifact_dir"/* "lib/$platform/" || true
           done
           rm -rf downloaded-natives/
+
+          mkdir -p lib/macosx-universal2
+          for f in libclij2fft.dylib libclFFT.2.dylib; do
+            lipo -create -output lib/macosx-universal2/$f lib/macosx-x86_64/$f lib/macosx-arm64/$f
+          done
           
           git add lib/
           if ! git diff --staged --quiet; then
