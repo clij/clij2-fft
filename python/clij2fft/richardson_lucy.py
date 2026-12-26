@@ -65,20 +65,25 @@ def _convcorr(lib, image, psf, out, correlate, platform, device):
         for b in buffers:
             b.release()
 
-def _deconv(lib, iterations, regularizationfactor, image, psf, estimate, normal, platform, device):
+def _deconv(lib, iterations, regularizationfactor, image, psf, estimate, normal, platform, device, accelerate=False):
     """ iterations of Richardson-Lucy on the GPU, starting from estimate and writing the result into it """
+    if accelerate and not hasattr(lib, 'deconv3d_32f_lp_tv_accel'):
+        raise RuntimeError("accelerate=True needs a newer clij2fft native library (it has no deconv3d_32f_lp_tv_accel)")
     ctx, dev = _get_context(platform, device)
     queue = cl.CommandQueue(ctx, dev)
     buffers = _gpu_buffers(ctx, (image, psf, estimate, normal))
     try:
         n2, n1, n0 = image.shape
-        _check(lib.deconv3d_32f_lp_tv(iterations, regularizationfactor, n0, n1, n2, *(b.int_ptr for b in buffers), ctx.int_ptr, queue.int_ptr, dev.int_ptr), "deconv3d_32f_lp_tv")
+        if accelerate:
+            _check(lib.deconv3d_32f_lp_tv_accel(iterations, regularizationfactor, 1, n0, n1, n2, *(b.int_ptr for b in buffers), ctx.int_ptr, queue.int_ptr, dev.int_ptr), "deconv3d_32f_lp_tv_accel")
+        else:
+            _check(lib.deconv3d_32f_lp_tv(iterations, regularizationfactor, n0, n1, n2, *(b.int_ptr for b in buffers), ctx.int_ptr, queue.int_ptr, dev.int_ptr), "deconv3d_32f_lp_tv")
         cl.enqueue_copy(queue, estimate, buffers[2])
     finally:
         for b in buffers:
             b.release()
 
-def richardson_lucy(img, psf, numiterations, regularizationfactor=0, first_guess=None, lib=None, platform=0, device=0):
+def richardson_lucy(img, psf, numiterations, regularizationfactor=0, first_guess=None, lib=None, platform=0, device=0, accelerate=False):
     """ perform Richardson-Lucy on img using psf.  The image is extended to the next smooth size 
     because clfft only works on smooth sizes.  If additional extension is desired the image should 
     be extended before calling this function.  
@@ -89,6 +94,8 @@ def richardson_lucy(img, psf, numiterations, regularizationfactor=0, first_guess
         numiterations ([type]): [description]
         regularizationfactor ([type]): used for total varation noise regularization
         lib ([type], optional): pass in if clfft lib is already initialized
+        accelerate (bool, optional): use Biggs-Andrews acceleration: about the same result in far fewer iterations,
+            for 3 more image-sized GPU buffers. Defaults to False.
 
     Returns:
         [type]: deconvolved image
@@ -133,9 +140,9 @@ def richardson_lucy(img, psf, numiterations, regularizationfactor=0, first_guess
     # deconvolution using clij2fft
     try:
         if regularizationfactor==0:
-            _deconv(lib, numiterations, 0.0, img, shifted_psf, result, normal, platform, device)
+            _deconv(lib, numiterations, 0.0, img, shifted_psf, result, normal, platform, device, accelerate)
         else:
-            _deconv(lib, numiterations, regularizationfactor, img, shifted_psf, result, normal, platform, device)
+            _deconv(lib, numiterations, regularizationfactor, img, shifted_psf, result, normal, platform, device, accelerate)
     finally:
         if cleanup==True:
             lib.cleanup()
@@ -143,7 +150,7 @@ def richardson_lucy(img, psf, numiterations, regularizationfactor=0, first_guess
     # unpad and return
     return unpad(result, original_size)
 
-def richardson_lucy_nc(img, psf, numiterations, regularizationfactor=0, lib=None, platform=0, device=0):
+def richardson_lucy_nc(img, psf, numiterations, regularizationfactor=0, lib=None, platform=0, device=0, accelerate=False):
     """ perform non-circulant Richardson-Lucy on img using psf.  The image is extended to the size of
     image+psf in each dimension then to the next smooth size because clfft only works on smooth sizes.
     A non-circulant normalization factor is computed, as part of the Boundary condition handling scheme 
@@ -156,6 +163,8 @@ def richardson_lucy_nc(img, psf, numiterations, regularizationfactor=0, lib=None
         numiterations ([type]): [description]
         regularizationfactor ([type]): used for total varation noise regularization
         lib ([type], optional): pass in if clfft lib is already initialized
+        accelerate (bool, optional): use Biggs-Andrews acceleration: about the same result in far fewer iterations,
+            for 3 more image-sized GPU buffers. Defaults to False.
 
     Returns:
         [type]: deconvolved image
@@ -221,9 +230,9 @@ def richardson_lucy_nc(img, psf, numiterations, regularizationfactor=0, lib=None
 
         # deconvolution using clij2fft
         if regularizationfactor==0:
-            _deconv(lib, numiterations, 0.0, img, shifted_psf, result, normal, platform, device)
+            _deconv(lib, numiterations, 0.0, img, shifted_psf, result, normal, platform, device, accelerate)
         else:
-            _deconv(lib, numiterations, regularizationfactor, img, shifted_psf, result, normal, platform, device)
+            _deconv(lib, numiterations, regularizationfactor, img, shifted_psf, result, normal, platform, device, accelerate)
     finally:
         if cleanup==True:
             lib.cleanup()
