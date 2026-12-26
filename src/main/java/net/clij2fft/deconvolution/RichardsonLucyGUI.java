@@ -670,6 +670,18 @@ public class RichardsonLucyGUI extends JFrame {
                 
         // cells (tiles) are planned automatically from the image, PSF and GPU memory;
         // tick this to type the cell size yourself
+        // Biggs-Andrews acceleration: about the same result in far fewer iterations, for more GPU memory
+        JCheckBox chckbxAccelerate = new JCheckBox("Accelerate (Biggs-Andrews)");
+        chckbxAccelerate.setToolTipText("Reaches about the same result in far fewer iterations (often 2-4x fewer), so lower the iterations. "
+            + "Uses 3 more image-sized GPU buffers, so cells may be smaller.");
+        GridBagConstraints gbc_chckbxAccelerate = new GridBagConstraints();
+        gbc_chckbxAccelerate.anchor = GridBagConstraints.WEST;
+        gbc_chckbxAccelerate.insets = new Insets(0, 0, 5, 0);
+        gbc_chckbxAccelerate.gridx = 0;
+        gbc_chckbxAccelerate.gridwidth = 2;
+        gbc_chckbxAccelerate.gridy = 11;
+        panel.add(chckbxAccelerate, gbc_chckbxAccelerate);
+
         JCheckBox chckbxManualCells = new JCheckBox("Set cell size manually");
         chckbxManualCells.setToolTipText("Off: cells are chosen automatically to fit GPU memory. On: use the cell size below.");
         GridBagConstraints gbc_chckbxManualCells = new GridBagConstraints();
@@ -750,7 +762,7 @@ public class RichardsonLucyGUI extends JFrame {
 
         GridBagConstraints gbc_btnRun = new GridBagConstraints();
         gbc_btnRun.gridx = 1;
-        gbc_btnRun.gridy = 11;
+        gbc_btnRun.gridy = 12;
         panel.add(btnRun, gbc_btnRun);
 
         // plan the cells; in auto mode the plan fills the cell size fields and decides
@@ -851,13 +863,13 @@ public class RichardsonLucyGUI extends JFrame {
             long[] volume = { imp.getWidth(), imp.getHeight(), imp.getNSlices() };
             double budgetGB = ((Number) spinnerGpuMemory.getValue()).doubleValue();
             String key = (deviceChoice == null ? "" : deviceChoice.label) + " " + imp.getID() + " " + psfSource + " " + Arrays.toString(volume) + " " + Arrays.toString(psfSize) + " "
-                + budgetGB + " " + manual;
+                + budgetGB + " " + manual + " " + chckbxAccelerate.isSelected();
             if (key.equals(lastPlanKey[0])) return;
             lastPlanKey[0] = key;
 
             CellPlanner.Plan plan = CellPlanner.plan(volume, psfSize, new long[] { 10, 10, 10 },
                 (long) (budgetGB * (1L << 30)), gpuMaxAllocationBytes,
-                CellPlanner.DEFAULT_MEMORY_FACTOR, 1.0, CellPlanner.DEFAULT_Z_SPLIT_PENALTY);
+                CellPlanner.memoryFactor(chckbxAccelerate.isSelected()), 1.0, CellPlanner.DEFAULT_Z_SPLIT_PENALTY);
             currentPlan[0] = plan;
             textArea.section(manual ? "Cells (manual size)" : "Cells (automatic)");
             textArea.info(String.format(Locale.ROOT, "%d x %d x %d volume, %s %d x %d x %d, GPU memory to use %.1f GB",
@@ -891,6 +903,7 @@ public class RichardsonLucyGUI extends JFrame {
             updateCellControls.run();
             replanCells.run();
         });
+        chckbxAccelerate.addItemListener(e -> replanCells.run());
         comboBoxPSF.addItemListener(e -> { if (e.getStateChange() == ItemEvent.SELECTED) replanCells.run(); });
         tabbedPane.addChangeListener(e -> replanCells.run());
         for (JSpinner s : new JSpinner[] { spinnerGpuMemory, spinnerXYSize, spinnerZSize, spinnerSigmaXY,
@@ -989,6 +1002,8 @@ public class RichardsonLucyGUI extends JFrame {
             v -> perChannel(sigmaZFields.all(), v, RichardsonLucyGUI::setNumber));
         addSpinner("iterations", "Richardson-Lucy iterations", spinnerIterations);
         addSpinner("regularization", "Total variation regularization factor (0 = off)", spinnerRegularizationFactor);
+        addSetting("accelerate", "Biggs-Andrews acceleration: about the same result in far fewer iterations, for 3 more image-sized GPU buffers (true/false)",
+            () -> chckbxAccelerate.isSelected(), v -> chckbxAccelerate.setSelected(toBoolean(v)));
         addSetting("device", "OpenCL device(s), as listed in the device list", () -> String.valueOf(comboBoxDevice.getSelectedItem()),
             v -> selectByLabel(comboBoxDevice, v));
         addSetting("gpu_memory_gb", "GPU memory the automatic cells may use (GB, per device)", () -> spinnerGpuMemory.getValue(),
@@ -1022,6 +1037,7 @@ public class RichardsonLucyGUI extends JFrame {
                 // Update model using setters
                 modelController.setIterations(iterations);
                 modelController.setRegularizaitonFactor(regularizationFactor);
+                modelController.setAccelerate(chckbxAccelerate.isSelected());
                 modelController.setXCellSize(xCellSize);
                 modelController.setYCellSize(yCellSize);
                 modelController.setzCellSize(zCellSize);

@@ -61,6 +61,14 @@ public final class CellPlanner {
 
 	/** GPU copies of the padded volume the RL needs, with a small margin. */
 	public static final double DEFAULT_MEMORY_FACTOR = 12;
+
+	/** Memory factor with Biggs-Andrews acceleration: 3 more image-sized buffers. */
+	public static final double ACCELERATED_MEMORY_FACTOR = 15;
+
+	/** The memory factor for plain or accelerated Richardson-Lucy. */
+	public static double memoryFactor(boolean accelerate) {
+		return accelerate ? ACCELERATED_MEMORY_FACTOR : DEFAULT_MEMORY_FACTOR;
+	}
 	/** Fraction of the device's global memory to plan for. */
 	public static final double DEFAULT_BUDGET_FRACTION = 0.8;
 	/** Extra cost, as a fraction, for plans that split z. */
