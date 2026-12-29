@@ -460,12 +460,15 @@ public class RichardsonLucyModelController {
 	/**
 	 * Deconvolves every channel of {@code imp} (first time point only) as its own 3D
 	 * volume, channel c with {@code psfs[c]}, and shows the channels merged into one image.
+	 *
+	 * @return whether there was a result to show (if not, the log says why)
 	 */
-	public void runDeconvolution(ImagePlus imp, Img[] psfs) {
+	public boolean runDeconvolution(ImagePlus imp, Img[] psfs) {
 		ImagePlus out = deconvolve(imp, psfs);
 		if (out != null) out.show();
 		// reset progress
 		this.status.showStatus(0, 2, "");
+		return out != null;
 	}
 
 	/**

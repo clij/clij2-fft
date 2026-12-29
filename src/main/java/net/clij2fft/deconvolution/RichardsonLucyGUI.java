@@ -1179,8 +1179,18 @@ public class RichardsonLucyGUI extends JFrame {
                 else useCells = currentPlan[0].needsCells() || !currentPlan[0].feasible;
                 modelController.setUseCells(useCells);
         		textArea.section("Run");
+        		// the total time, PSF included, goes in the log at the end
+        		final long runStart = System.nanoTime();
         		final Img[] psfImgs = makePsfs.apply(imp);
         		if (psfImgs == null) return;
+        		// the settings this run uses (makePsfs has just passed them to the model), so the
+        		// log says what produced the result
+        		float regularization = modelController.getRegularizaitonFactor();
+        		textArea.info(String.format(Locale.ROOT, "%d iterations, regularization %s, %s, %s",
+        			modelController.getIterations(),
+        			regularization > 0 ? String.format(Locale.ROOT, "%.4f", regularization) : "off",
+        			modelController.isAccelerate() ? "accelerated (Biggs-Andrews)" : "not accelerated",
+        			useCells ? "in cells" : "in one piece"));
         		
         		System.out.println("run decon on "+imp.getTitle());
         		System.out.println("x spacing "+modelController.getXYSpacing());
@@ -1193,7 +1203,10 @@ public class RichardsonLucyGUI extends JFrame {
         			@Override
         			public void run() {
         				try {
-        					modelController.runDeconvolution(imp, psfImgs);
+        					boolean finished = modelController.runDeconvolution(imp, psfImgs);
+        					double seconds = (System.nanoTime() - runStart) / 1e9;
+        					if (finished) textArea.info(String.format(Locale.ROOT, "Finished in %.1f s", seconds));
+        					else textArea.warn(String.format(Locale.ROOT, "Stopped after %.1f s", seconds));
         				}
         				finally {
         					running = false;
