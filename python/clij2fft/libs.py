@@ -38,6 +38,9 @@ def getlib():
     # sizes, buffers, then the context, queue and device as OpenCL handles
     clij2fft.conv3d_32f_lp.argtypes = [c_size_t, c_size_t, c_size_t, c_longlong, c_longlong, c_longlong, c_bool, c_longlong, c_longlong, c_longlong]
     clij2fft.deconv3d_32f_lp_tv.argtypes = [c_int, c_float, c_size_t, c_size_t, c_size_t, c_longlong, c_longlong, c_longlong, c_longlong, c_longlong, c_longlong, c_longlong]
+    # the same with Biggs-Andrews acceleration (an int flag after the regularization factor); older native libraries lack it
+    if hasattr(clij2fft, 'deconv3d_32f_lp_tv_accel'):
+        clij2fft.deconv3d_32f_lp_tv_accel.argtypes = [c_int, c_float, c_int, c_size_t, c_size_t, c_size_t, c_longlong, c_longlong, c_longlong, c_longlong, c_longlong, c_longlong, c_longlong]
 
     return clij2fft
 

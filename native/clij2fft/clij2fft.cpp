@@ -162,6 +162,59 @@ const char * programString =                                       "\n" \
 "       }                           \n" \
 "    }                           \n" \
 "}                                                               \n" \
+"// Biggs-Andrews acceleration: x becomes y = x + alpha*(x - xPrev), xPrev becomes x,   \n" \
+"// and y is also kept in yCopy (the g2 buffer, free once alpha is computed)          \n" \
+"__kernel void biggsExtrapolate(  __global float *x,                \n" \
+"                       __global float *xPrev,                   \n" \
+"                       __global float *yCopy,                   \n" \
+"                       const float alpha,                       \n" \
+"                       const unsigned int n)                    \n" \
+"{                                                               \n" \
+"    int id = get_global_id(0);                                  \n" \
+"    if (id < n)  {                                              \n" \
+"        float xi = x[id];                                       \n" \
+"        float yi = xi + alpha*(xi - xPrev[id]);                 \n" \
+"        xPrev[id] = xi;                                         \n" \
+"        x[id] = yi;                                             \n" \
+"        yCopy[id] = yi;                                         \n" \
+"    }                                                           \n" \
+"}                                                               \n" \
+"// after the RL update: clamp the estimate at 0, and the step g = x - y replaces y   \n" \
+"__kernel void biggsStep(  __global float *x,                       \n" \
+"                       __global float *yToStep,                 \n" \
+"                       const unsigned int n)                    \n" \
+"{                                                               \n" \
+"    int id = get_global_id(0);                                  \n" \
+"    if (id < n)  {                                              \n" \
+"        float xi = x[id] < 0 ? 0 : x[id];                       \n" \
+"        x[id] = xi;                                             \n" \
+"        yToStep[id] = xi - yToStep[id];                         \n" \
+"    }                                                           \n" \
+"}                                                               \n" \
+"// partial sums of a*b, one per work group (the host adds them up)                    \n" \
+"__kernel void dotPartial(  __global float *a,                      \n" \
+"                       __global float *b,                       \n" \
+"                       __global float *partial,                 \n" \
+"                       __local float *scratch,                  \n" \
+"                       const unsigned int n)                    \n" \
+"{                                                               \n" \
+"    int lid = get_local_id(0);                                  \n" \
+"    float sum = 0;                                              \n" \
+"    for (int i = get_global_id(0); i < n; i += get_global_size(0)) {  \n" \
+"        sum += a[i]*b[i];                                       \n" \
+"    }                                                           \n" \
+"    scratch[lid] = sum;                                         \n" \
+"    barrier(CLK_LOCAL_MEM_FENCE);                               \n" \
+"    for (int s = get_local_size(0)/2; s > 0; s >>= 1) {         \n" \
+"        if (lid < s) {                                          \n" \
+"            scratch[lid] += scratch[lid + s];                   \n" \
+"        }                                                       \n" \
+"        barrier(CLK_LOCAL_MEM_FENCE);                           \n" \
+"    }                                                           \n" \
+"    if (lid == 0) {                                             \n" \
+"        partial[get_group_id(0)] = scratch[0];                  \n" \
+"    }                                                           \n" \
+"}                                                               \n" \
  "\n" ;
 
 
@@ -984,6 +1037,74 @@ int convcorr3d_32f(size_t N0, size_t N1, size_t N2, float *h_image, float *h_psf
   return ret;
 }
 
+/**
+ * Biggs-Andrews acceleration: the extrapolation y = x + alpha*(x - xPrev), in place
+ * **/
+static cl_int callBiggsExtrapolate(cl_kernel kernel, cl_mem x, cl_mem xPrev, cl_mem yCopy, float alpha, const unsigned int n, cl_command_queue commandQueue, size_t globalItemSize, size_t localItemSize) {
+  cl_int ret = clSetKernelArg(kernel, 0, sizeof(cl_mem), (void *)&x);
+  CHECKRETURN(ret, "callBiggsExtrapolate set x", 1);
+  ret = clSetKernelArg(kernel, 1, sizeof(cl_mem), (void *)&xPrev);
+  CHECKRETURN(ret, "callBiggsExtrapolate set xPrev", 1);
+  ret = clSetKernelArg(kernel, 2, sizeof(cl_mem), (void *)&yCopy);
+  CHECKRETURN(ret, "callBiggsExtrapolate set yCopy", 1);
+  ret = clSetKernelArg(kernel, 3, sizeof(float), &alpha);
+  CHECKRETURN(ret, "callBiggsExtrapolate set alpha", 1);
+  ret = clSetKernelArg(kernel, 4, sizeof(unsigned int), &n);
+  CHECKRETURN(ret, "callBiggsExtrapolate set n", 1);
+  ret = clEnqueueNDRangeKernel(commandQueue, kernel, 1, NULL, &globalItemSize, &localItemSize, 0, NULL, NULL);
+  CHECKRETURN(ret, "callBiggsExtrapolate enqueue kernel", 1);
+  return clFinish(commandQueue);
+}
+
+/**
+ * Call a kernel that takes two buffers and n
+ * **/
+static cl_int callTwoBufferKernel(cl_kernel kernel, cl_mem in1, cl_mem in2, const unsigned int n, cl_command_queue commandQueue, size_t globalItemSize, size_t localItemSize) {
+  cl_int ret = clSetKernelArg(kernel, 0, sizeof(cl_mem), (void *)&in1);
+  CHECKRETURN(ret, "callTwoBufferKernel set in1", 1);
+  ret = clSetKernelArg(kernel, 1, sizeof(cl_mem), (void *)&in2);
+  CHECKRETURN(ret, "callTwoBufferKernel set in2", 1);
+  ret = clSetKernelArg(kernel, 2, sizeof(unsigned int), &n);
+  CHECKRETURN(ret, "callTwoBufferKernel set n", 1);
+  ret = clEnqueueNDRangeKernel(commandQueue, kernel, 1, NULL, &globalItemSize, &localItemSize, 0, NULL, NULL);
+  CHECKRETURN(ret, "callTwoBufferKernel enqueue kernel", 1);
+  return clFinish(commandQueue);
+}
+
+/**
+ * Sum of a*b over n elements: one partial sum per work group on the device, added up on the host in double
+ * **/
+static cl_int dotProduct(cl_kernel kernel, cl_mem a, cl_mem b, cl_mem d_partial, size_t numGroups, size_t localItemSize, const unsigned int n, cl_command_queue commandQueue, double *result) {
+  cl_int ret = clSetKernelArg(kernel, 0, sizeof(cl_mem), (void *)&a);
+  CHECKRETURN(ret, "dotProduct set a", 1);
+  ret = clSetKernelArg(kernel, 1, sizeof(cl_mem), (void *)&b);
+  CHECKRETURN(ret, "dotProduct set b", 1);
+  ret = clSetKernelArg(kernel, 2, sizeof(cl_mem), (void *)&d_partial);
+  CHECKRETURN(ret, "dotProduct set partial", 1);
+  ret = clSetKernelArg(kernel, 3, localItemSize * sizeof(float), NULL);
+  CHECKRETURN(ret, "dotProduct set scratch", 1);
+  ret = clSetKernelArg(kernel, 4, sizeof(unsigned int), &n);
+  CHECKRETURN(ret, "dotProduct set n", 1);
+  size_t globalItemSize = numGroups * localItemSize;
+  ret = clEnqueueNDRangeKernel(commandQueue, kernel, 1, NULL, &globalItemSize, &localItemSize, 0, NULL, NULL);
+  CHECKRETURN(ret, "dotProduct enqueue kernel", 1);
+
+  float *partial = new float[numGroups];
+  ret = clEnqueueReadBuffer(commandQueue, d_partial, CL_TRUE, 0, numGroups * sizeof(float), partial, 0, NULL, NULL);
+  if (ret != CL_SUCCESS) {
+    delete[] partial;
+  }
+  CHECKRETURN(ret, "dotProduct read partial sums", 1);
+
+  double sum = 0;
+  for (size_t i = 0; i < numGroups; i++) {
+    sum += partial[i];
+  }
+  delete[] partial;
+  *result = sum;
+  return CL_SUCCESS;
+}
+
 int deconv3d_32f_lp(int iterations, size_t N0, size_t N1, size_t N2, long long l_observed, long long l_psf, long long l_estimate, long long l_normal, long long l_context, long long l_queue, long long l_device) {
 
   return deconv3d_32f_lp_tv(iterations, 0., N0, N1, N2, l_observed, l_psf, l_estimate, l_normal, l_context, l_queue, l_device);  
@@ -991,6 +1112,17 @@ int deconv3d_32f_lp(int iterations, size_t N0, size_t N1, size_t N2, long long l
 }
 
 int deconv3d_32f_lp_tv(int iterations, float regularizationFactor, size_t N0, size_t N1, size_t N2, long long l_observed, long long l_psf, long long l_estimate, long long l_normal, long long l_context, long long l_queue, long long l_device) {
+  return deconv3d_32f_lp_tv_accel(iterations, regularizationFactor, 0, N0, N1, N2, l_observed, l_psf, l_estimate, l_normal, l_context, l_queue, l_device);
+}
+
+/**
+ * Richardson-Lucy (with total variation if regularizationFactor > 0), optionally with
+ * Biggs-Andrews acceleration (accelerate != 0): each iteration first extrapolates along the
+ * last step, y = x + alpha*(x - xPrev), alpha = sum(g1*g2)/sum(g2*g2) clipped to [0,1], then
+ * updates from y and clamps at 0. Acceleration needs 3 more image-sized buffers.
+ * Biggs and Andrews (1997), Applied Optics 36(8), 1766-1775.
+ * */
+int deconv3d_32f_lp_tv_accel(int iterations, float regularizationFactor, int accelerate, size_t N0, size_t N1, size_t N2, long long l_observed, long long l_psf, long long l_estimate, long long l_normal, long long l_context, long long l_queue, long long l_device) {
   ENTEREXIT(1,"deconv3d_32f_lp_tf");
 
   cl_int ret;
@@ -1092,6 +1224,33 @@ int deconv3d_32f_lp_tv(int iterations, float regularizationFactor, size_t N0, si
     kernelTV=NULL;
   }
 
+  // Biggs-Andrews acceleration: previous estimate, last two steps, partial sums of the dot products
+  const size_t dotGroups = 256;
+  cl_mem d_previous = NULL, d_g1 = NULL, d_g2 = NULL, d_partial = NULL;
+  cl_kernel kernelExtrapolate = NULL, kernelBiggsStep = NULL, kernelDot = NULL;
+
+  if (accelerate) {
+    d_previous = clCreateBuffer(context, CL_MEM_READ_WRITE, N2*N1*N0 * sizeof(float), NULL, &ret);
+    CHECKRETURN(ret, "deconv3d_32f_lp_tv create previous estimate", 1);
+    d_g1 = clCreateBuffer(context, CL_MEM_READ_WRITE, N2*N1*N0 * sizeof(float), NULL, &ret);
+    CHECKRETURN(ret, "deconv3d_32f_lp_tv create g1", 1);
+    d_g2 = clCreateBuffer(context, CL_MEM_READ_WRITE, N2*N1*N0 * sizeof(float), NULL, &ret);
+    CHECKRETURN(ret, "deconv3d_32f_lp_tv create g2", 1);
+    d_partial = clCreateBuffer(context, CL_MEM_READ_WRITE, dotGroups * sizeof(float), NULL, &ret);
+    CHECKRETURN(ret, "deconv3d_32f_lp_tv create partial sums", 1);
+
+    kernelExtrapolate = clCreateKernel(program, "biggsExtrapolate", &ret);
+    CHECKRETURN(ret, "deconv3d_32f_lp_tv create extrapolate kernel", 1);
+    kernelBiggsStep = clCreateKernel(program, "biggsStep", &ret);
+    CHECKRETURN(ret, "deconv3d_32f_lp_tv create Biggs step kernel", 1);
+    kernelDot = clCreateKernel(program, "dotPartial", &ret);
+    CHECKRETURN(ret, "deconv3d_32f_lp_tv create dot product kernel", 1);
+
+    // the first extrapolation (alpha 0) still reads the previous estimate: start it as the estimate
+    ret = clEnqueueCopyBuffer(commandQueue, d_estimate, d_previous, 0, 0, N2*N1*N0 * sizeof(float), 0, NULL, NULL);
+    CHECKRETURN(ret, "deconv3d_32f_lp_tv copy estimate to previous", 1);
+  }
+
   clfftPlanHandle planHandleForward=bake_3d_forward_32f(N0, N1, N2, context, commandQueue);
   
   clfftPlanHandle planHandleBackward=bake_3d_backward_32f(N0, N1, N2, context, commandQueue);
@@ -1115,6 +1274,25 @@ int deconv3d_32f_lp_tv(int iterations, float regularizationFactor, size_t N0, si
 
   printf("\nRichardson Lucy Started");
   for (int i=0;i<iterations;i++) {
+      if (accelerate) {
+        // alpha from the last two steps (none yet in the first two iterations)
+        float alpha = 0;
+        if (i >= 2) {
+          double g1g2, g2g2;
+          ret = dotProduct(kernelDot, d_g1, d_g2, d_partial, dotGroups, localItemSize, n, commandQueue, &g1g2);
+          CHECKRETURN(ret, "deconv3d_32f_lp_tv dot product g1 g2", 1);
+          ret = dotProduct(kernelDot, d_g2, d_g2, d_partial, dotGroups, localItemSize, n, commandQueue, &g2g2);
+          CHECKRETURN(ret, "deconv3d_32f_lp_tv dot product g2 g2", 1);
+          if (g2g2 > 0) {
+            alpha = (float)(g1g2 / g2g2);
+            alpha = alpha < 0 ? 0 : (alpha > 1 ? 1 : alpha);
+          }
+        }
+        // estimate becomes y = x + alpha*(x - previous), previous becomes x, y is kept in g2
+        ret = callBiggsExtrapolate(kernelExtrapolate, d_estimate, d_previous, d_g2, alpha, n, commandQueue, globalItemSize, localItemSize);
+        CHECKRETURN(ret, "deconv3d_32f_lp_tv extrapolate", 1);
+      }
+
       // FFT of estimate
       ret = clfftEnqueueTransform(planHandleForward, CLFFT_FORWARD, 1, &commandQueue, 0, NULL, NULL, &d_estimate, &estimateFFT, NULL);
       CHECKRETURN(ret, "deconv3d_32f_lp_tv FFT Estimate", 1);
@@ -1163,6 +1341,15 @@ int deconv3d_32f_lp_tv(int iterations, float regularizationFactor, size_t N0, si
         CHECKRETURN(ret, "deconv3d_32f_lp_tv divide by normal", 1);
       }      
 
+      if (accelerate) {
+        // clamp the estimate at 0; the step x - y replaces y in g2, which becomes g1
+        ret = callTwoBufferKernel(kernelBiggsStep, d_estimate, d_g2, n, commandQueue, globalItemSize, localItemSize);
+        CHECKRETURN(ret, "deconv3d_32f_lp_tv Biggs step", 1);
+        cl_mem swap = d_g1;
+        d_g1 = d_g2;
+        d_g2 = swap;
+      }
+
       // errors from kernels that failed while running show up here
       ret = clFinish(commandQueue);
       CHECKRETURN(ret, "deconv3d_32f_lp_tv finish iteration", 1);
@@ -1203,6 +1390,16 @@ int deconv3d_32f_lp_tv(int iterations, float regularizationFactor, size_t N0, si
 
   if (tv==true) {
     clReleaseKernel(kernelTV);
+  }
+
+  if (accelerate) {
+    clReleaseMemObject(d_previous);
+    clReleaseMemObject(d_g1);
+    clReleaseMemObject(d_g2);
+    clReleaseMemObject(d_partial);
+    clReleaseKernel(kernelExtrapolate);
+    clReleaseKernel(kernelBiggsStep);
+    clReleaseKernel(kernelDot);
   }
 
    ENTEREXIT(0,"deconv3d_32f_lp_tf");
@@ -1255,6 +1452,10 @@ int print_platforms_and_devices() {
 }
 
 int deconv3d_32f_tv(int iterations, float regularizationFactor, size_t N0, size_t N1, size_t N2, float *h_image, float *h_psf, float *h_out, float * h_normal, int platformIndex, int deviceIndex) {
+  return deconv3d_32f_tv_accel(iterations, regularizationFactor, 0, N0, N1, N2, h_image, h_psf, h_out, h_normal, platformIndex, deviceIndex);
+}
+
+int deconv3d_32f_tv_accel(int iterations, float regularizationFactor, int accelerate, size_t N0, size_t N1, size_t N2, float *h_image, float *h_psf, float *h_out, float * h_normal, int platformIndex, int deviceIndex) {
 
   ENTEREXIT(1, "deconv3d_32f_tv");
 
@@ -1312,7 +1513,7 @@ int deconv3d_32f_tv(int iterations, float regularizationFactor, size_t N0, size_
   unsigned long n = N0*N1*N2;
   unsigned long nFreq=(N0/2+1)*N1*N2;
      
-  ret = deconv3d_32f_lp_tv(iterations, regularizationFactor, N0, N1, N2, (long long)d_observed, (long long)d_psf, (long long)d_estimate, (long long)d_normal, (long long)context, (long long)commandQueue, (long long)deviceIDs[deviceIndex]); 
+  ret = deconv3d_32f_lp_tv_accel(iterations, regularizationFactor, accelerate, N0, N1, N2, (long long)d_observed, (long long)d_psf, (long long)d_estimate, (long long)d_normal, (long long)context, (long long)commandQueue, (long long)deviceIDs[deviceIndex]); 
     
   // copy back to host 
   // unless it failed: then keep its error, returned after the clean up below

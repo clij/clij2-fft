@@ -21,7 +21,7 @@ def gpu_mem():
         mem_size.append(device.get_info(cl.device_info.GLOBAL_MEM_SIZE))
     return min(mem_size)
 
-def rl_mem_footprint(img, psf, depth=(0, 0, 0)):
+def rl_mem_footprint(img, psf, depth=(0, 0, 0), accelerate=False):
     """ Gets the approximate amount of memory the RL algorithm will use for given image size, psf size and depth.
     The depth is the amount of overlap between chunks that dask will use. The default is 0,0,0 which means no overlap.  The overlap is needed to avoid artifacts at the chunk boundaries.  
     The larger the depth the more memory is needed so ideally the depth should be chosen to be as small as possible while avoiding artifacts.  
@@ -34,6 +34,7 @@ def rl_mem_footprint(img, psf, depth=(0, 0, 0)):
         img (numpy.ndarray): image to be deconvolved
         psf (numpy.ndarray): point spread function
         depth (tuple, optional): Overlap between dask chunks. Defaults to (0, 0, 0).
+        accelerate (bool, optional): Biggs-Andrews acceleration, which needs 3 more image-sized buffers. Defaults to False.
 
     Returns:
         int: memory footprint of RL
@@ -49,9 +50,11 @@ def rl_mem_footprint(img, psf, depth=(0, 0, 0)):
 
     img_bytes = total_size * 4  # float32 needs 4 bytes
     img_bytes = img_bytes * 11  # the RL deconv algo needs 9 copies plus add a factor of safety
+    if accelerate:
+        img_bytes = img_bytes * 14 / 11  # acceleration: previous estimate and the last two steps
     return np.ceil(img_bytes)
 
-def chunk_factor(img, psf, depth, mem_to_use=-1):
+def chunk_factor(img, psf, depth, mem_to_use=-1, accelerate=False):
     """    
     If chunks are needed, it is desirable that the 3D image will be chunked along x and y only because
     the psf is usually elongated along z and chunking it on z could create artifacts.
@@ -68,6 +71,7 @@ def chunk_factor(img, psf, depth, mem_to_use=-1):
         psf (numpy.ndarray): point spread function
         depth (tuple): Overlap between dask chunks.
         mem_to_use (int, optional): Amount of GPU memory to use in GB.  If -1 then use all available memory.  Defaults to -1.
+        accelerate (bool, optional): Biggs-Andrews acceleration (needs more memory). Defaults to False.
 
     Returns:
         int: chunk factor
@@ -81,7 +85,7 @@ def chunk_factor(img, psf, depth, mem_to_use=-1):
     else:
         gpu_bytes = mem_to_use*bytes_per_gb
     
-    img_bytes = rl_mem_footprint(img, psf, depth)
+    img_bytes = rl_mem_footprint(img, psf, depth, accelerate)
 
     cf = 1
     if gpu_bytes <= img_bytes:
@@ -98,7 +102,7 @@ def chunk_factor(img, psf, depth, mem_to_use=-1):
         cf = np.sqrt(4 ** k)
     return cf
 
-def richardson_lucy_dask(img, psf, numiterations, regularizationfactor, non_circulant=True, overlap=10, mem_to_use=-1, debug=False, platform=0, num_devices=1):
+def richardson_lucy_dask(img, psf, numiterations, regularizationfactor, non_circulant=True, overlap=10, mem_to_use=-1, debug=False, platform=0, num_devices=1, accelerate=False):
     """ perform Richardson-Lucy using dask.  
     
     If there are multiple devices compute() will be called with num_workers=num_devices and the devices ids (assumed to be 0 to num_devices-1) will be put 
@@ -116,6 +120,7 @@ def richardson_lucy_dask(img, psf, numiterations, regularizationfactor, non_circ
         debug (bool, optional): If True print debug information. Defaults to False.
         platform (int, optional): OpenCL platform to use. Defaults to 0.
         num_devices (int, optional): Number of GPUs to use. Defaults to 1.
+        accelerate (bool, optional): use Biggs-Andrews acceleration (more GPU memory, so chunks may be smaller). Defaults to False.
     Returns:
         numpy.ndarray: deconvolved image 
     """
@@ -130,12 +135,12 @@ def richardson_lucy_dask(img, psf, numiterations, regularizationfactor, non_circ
     if debug:
         print('gpu mem is ', gpu_mem_)
 
-    rl_mem_ = rl_mem_footprint(img, psf, depth=(0, overlap, overlap))/bytes_per_gb
+    rl_mem_ = rl_mem_footprint(img, psf, depth=(0, overlap, overlap), accelerate=accelerate)/bytes_per_gb
     
     if debug:
         print('rl mem is ', rl_mem_)
 
-    k = chunk_factor(img, psf, depth=(0, overlap, overlap), mem_to_use=mem_to_use)
+    k = chunk_factor(img, psf, depth=(0, overlap, overlap), mem_to_use=mem_to_use, accelerate=accelerate)
     
     if debug:
         print('chunk factor is ', k)
@@ -179,9 +184,9 @@ def richardson_lucy_dask(img, psf, numiterations, regularizationfactor, non_circ
                 print('block id is', block_id)
                 print('block info is', block_info)
             if non_circulant:
-                result=richardson_lucy_nc(img, psf, numiterations, regularizationfactor=regularizationfactor, lib=lib, platform = platform, device = device_num)
+                result=richardson_lucy_nc(img, psf, numiterations, regularizationfactor=regularizationfactor, lib=lib, platform = platform, device = device_num, accelerate=accelerate)
             else:
-                result=richardson_lucy(img, psf, numiterations, regularizationfactor=regularizationfactor, lib=lib, platform = platform, device = device_num)
+                result=richardson_lucy(img, psf, numiterations, regularizationfactor=regularizationfactor, lib=lib, platform = platform, device = device_num, accelerate=accelerate)
             
             return result
         except Exception as e:

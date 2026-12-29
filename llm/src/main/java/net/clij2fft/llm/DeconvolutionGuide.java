@@ -95,6 +95,9 @@ public class DeconvolutionGuide extends AbstractAgentGuide {
 			  not the number.
 			- `regularization`: the total variation factor; 0 turns it off. A small value (about 0.0001 to 0.002)
 			  holds back noise at high iterations; too much flattens fine structure.
+			- `accelerate` (true/false): Biggs-Andrews acceleration. It reaches about the same result in far fewer
+			  iterations (often 2 to 4 times fewer), so lower `iterations` when it is on; it also reaches the
+			  noise-amplifying stage sooner. It needs 3 more image-sized GPU buffers, so cells may be smaller.
 
 			## GPU, memory and cells
 
@@ -124,7 +127,7 @@ public class DeconvolutionGuide extends AbstractAgentGuide {
 			Deconvolution) through `CommandService`. Its parameters are `input`, `psfType` (`Measured`,
 			`Gibson-Lanni` or `Gaussian`), `psf`, `wavelength`, `xySpacing`, `zSpacing`, `numericalAperture`,
 			`riImmersion`, `riSample`, `psfDepth`, `psfXYSize`, `psfZSize`, `confocalFactor`, `sigmaXY`, `sigmaZ`,
-			`iterations`, `regularization`, `device`, `gpuMemoryGB` and `cellSize`. The per-channel ones are text
+			`iterations`, `regularization`, `accelerate`, `device`, `gpuMemoryGB` and `cellSize`. The per-channel ones are text
 			such as `"0.51,0.61"`. It returns the result as `output` without showing it, and it can't extract a PSF
 			from beads.
 			""";

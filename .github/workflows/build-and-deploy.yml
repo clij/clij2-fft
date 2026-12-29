@@ -227,7 +227,8 @@ jobs:
               ;;
           esac
           
-          mvn install "-Dgpg.skip"
+          # the enforcer plugin fails on current runners (missing maven-compat class); it only checks dependency rules
+          mvn install "-Dgpg.skip" "-Denforcer.skip"
 
       - name: Copy native build artifacts
         shell: bash

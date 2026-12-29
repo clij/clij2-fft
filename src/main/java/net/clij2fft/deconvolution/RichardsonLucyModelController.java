@@ -86,6 +86,8 @@ public class RichardsonLucyModelController {
 	int iterations;
 	float regularizaitonFactor;
 	boolean useCells;
+	// Biggs-Andrews acceleration: about the same result in far fewer iterations, for more GPU memory
+	boolean accelerate;
 	int xCellSize;
 	int yCellSize;
 	int zCellSize;
@@ -235,6 +237,14 @@ public class RichardsonLucyModelController {
 
 	public void setRegularizaitonFactor(float regularizaitonFactor) {
 	    this.regularizaitonFactor = regularizaitonFactor;
+	}
+
+	public boolean isAccelerate() {
+	    return accelerate;
+	}
+
+	public void setAccelerate(boolean accelerate) {
+	    this.accelerate = accelerate;
 	}
 
 	public boolean isUseCells() {
@@ -450,12 +460,15 @@ public class RichardsonLucyModelController {
 	/**
 	 * Deconvolves every channel of {@code imp} (first time point only) as its own 3D
 	 * volume, channel c with {@code psfs[c]}, and shows the channels merged into one image.
+	 *
+	 * @return whether there was a result to show (if not, the log says why)
 	 */
-	public void runDeconvolution(ImagePlus imp, Img[] psfs) {
+	public boolean runDeconvolution(ImagePlus imp, Img[] psfs) {
 		ImagePlus out = deconvolve(imp, psfs);
 		if (out != null) out.show();
 		// reset progress
 		this.status.showStatus(0, 2, "");
+		return out != null;
 	}
 
 	/**
@@ -559,7 +572,7 @@ public class RichardsonLucyModelController {
 
 			this.status.showStatus(1, 2, label + "deconvolving the volume in one piece, " + iterations + " iterations");
 
-			DeconvolveRichardsonLucyFFT.deconvolveRichardsonLucyFFT(clij2, gpu_image, gpu_psf, gpu_deconvolved, iterations, regularizaitonFactor, true);
+			DeconvolveRichardsonLucyFFT.deconvolveRichardsonLucyFFT(clij2, gpu_image, gpu_psf, gpu_deconvolved, iterations, regularizaitonFactor, true, accelerate);
 
 			return clij2.pull(gpu_deconvolved);
 		}
@@ -611,7 +624,7 @@ public class RichardsonLucyModelController {
 		CLIJxPool pool = cellPool(deviceIndices);
 		Clij2RichardsonLucyImglib2Cache<FloatType, ?, ?> op =
 				Clij2RichardsonLucyImglib2Cache.builder().rai(volume).psf(psf).overlap(10,10,10).numberOfIterations(iterations)
-				.regularizationFactor(regularizaitonFactor).useGPUPool(pool).build();
+				.regularizationFactor(regularizaitonFactor).accelerate(accelerate).useGPUPool(pool).build();
 		
 		op.setUpStatus(status, numCells);
 

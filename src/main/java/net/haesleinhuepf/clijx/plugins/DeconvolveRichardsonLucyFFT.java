@@ -163,6 +163,27 @@ public class DeconvolveRichardsonLucyFFT extends AbstractCLIJ2Plugin implements
 													  ClearCLBuffer psf, ClearCLBuffer deconvolved, int num_iterations, 
 													  float regularizationFactor, boolean nonCirculant)
 	{
+		return deconvolveRichardsonLucyFFT(clij2, input, psf, deconvolved, num_iterations, regularizationFactor, nonCirculant, false);
+	}
+
+	/**
+	 * Runs Richardson-Lucy deconvolution with full parameter control, optionally with Biggs-Andrews acceleration.
+	 *
+	 * @param clij2 the CLij2 instance for GPU operations
+	 * @param input the input image buffer
+	 * @param psf the point spread function buffer
+	 * @param deconvolved the output buffer for the deconvolved image
+	 * @param num_iterations the number of iterations to perform
+	 * @param regularizationFactor the regularization factor to dampen noise
+	 * @param nonCirculant if true, uses non-circulant boundary conditions
+	 * @param accelerate if true, uses Biggs-Andrews acceleration (about the same result in far fewer
+	 *        iterations, for 3 more image-sized GPU buffers)
+	 * @return true if the operation was successful
+	 */
+	public static boolean deconvolveRichardsonLucyFFT(CLIJ2 clij2, ClearCLBuffer input,
+													  ClearCLBuffer psf, ClearCLBuffer deconvolved, int num_iterations, 
+													  float regularizationFactor, boolean nonCirculant, boolean accelerate)
+	{
 		ClearCLBuffer inputFloat = input;
 		
 		boolean inputConverted=false;
@@ -193,7 +214,7 @@ public class DeconvolveRichardsonLucyFFT extends AbstractCLIJ2Plugin implements
 		// so the next attempt has the memory back
 		try {
 			extendAndDeconvolveRichardsonLucyFFT(clij2, inputFloat,
-				psf_normalized, deconvolved, num_iterations, regularizationFactor, nonCirculant);
+				psf_normalized, deconvolved, num_iterations, regularizationFactor, nonCirculant, accelerate);
 		}
 		finally {
 			if (inputConverted) {
@@ -224,10 +245,12 @@ public class DeconvolveRichardsonLucyFFT extends AbstractCLIJ2Plugin implements
 	 * @param num_iterations the number of iterations to perform
 	 * @param regularizationFactor the regularization factor to dampen noise
 	 * @param nonCirculant if true, uses non-circulant boundary conditions
+	 * @param accelerate if true, uses Biggs-Andrews acceleration
 	 * @return true if the operation was successful
 	 */
 	private static boolean extendAndDeconvolveRichardsonLucyFFT(CLIJ2 clij2, ClearCLBuffer input,
-										ClearCLBuffer psf, ClearCLBuffer output, int num_iterations, float regularizationFactor, boolean nonCirculant)
+										ClearCLBuffer psf, ClearCLBuffer output, int num_iterations, float regularizationFactor, boolean nonCirculant,
+										boolean accelerate)
 	{
 
 		ClearCLBuffer inputExtended;
@@ -266,7 +289,7 @@ public class DeconvolveRichardsonLucyFFT extends AbstractCLIJ2Plugin implements
 				clij2.set(deconvolvedExtended, mean);
 			}
 
-			runRichardsonLucyGPU(clij2, inputExtended, psfExtended, deconvolvedExtended, normalization_factor, num_iterations, regularizationFactor);
+			runRichardsonLucyGPU(clij2, inputExtended, psfExtended, deconvolvedExtended, normalization_factor, num_iterations, regularizationFactor, accelerate);
 
 			cropExtended(clij2, deconvolvedExtended, output);
 		}
@@ -296,6 +319,19 @@ public class DeconvolveRichardsonLucyFFT extends AbstractCLIJ2Plugin implements
 										 ClearCLBuffer gpuPSF, ClearCLBuffer output, ClearCLBuffer gpuNormal, 
 										 int num_iterations, float regularizationFactor)
 	{
+		return runRichardsonLucyGPU(clij2, gpuImg, gpuPSF, output, gpuNormal, num_iterations, regularizationFactor, false);
+	}
+
+	/**
+	 * Runs Richardson-Lucy on the GPU, optionally with Biggs-Andrews acceleration (see the method above).
+	 *
+	 * @param accelerate if true, uses Biggs-Andrews acceleration (3 more image-sized GPU buffers)
+	 * @return true if the operation was successful
+	 */
+	public static boolean runRichardsonLucyGPU(CLIJ2 clij2, ClearCLBuffer gpuImg,
+										 ClearCLBuffer gpuPSF, ClearCLBuffer output, ClearCLBuffer gpuNormal, 
+										 int num_iterations, float regularizationFactor, boolean accelerate)
+	{
 
 
 		// Get the CL Buffers, context, queue and device as long native pointers
@@ -320,7 +356,12 @@ public class DeconvolveRichardsonLucyFFT extends AbstractCLIJ2Plugin implements
 				.getDevice().getPeerPointer().getPointer()).getNativePointer();
 
 		// call the decon wrapper (n iterations of RL); it returns 0, or the OpenCL error it stopped at
-		int ret = clij2fftWrapper.deconv3d_32f_lp_tv(num_iterations, regularizationFactor, gpuImg.getDimensions()[0], gpuImg
+		int ret = accelerate
+			? clij2fftWrapper.deconv3d_32f_lp_tv_accel(num_iterations, regularizationFactor, 1, gpuImg.getDimensions()[0], gpuImg
+						.getDimensions()[1], gpuImg.getDimensions()[2], longPointerImg,
+				longPointerPSF, longPointerOutput, longPointerNormal, l_context, l_queue,
+				l_device)
+			: clij2fftWrapper.deconv3d_32f_lp_tv(num_iterations, regularizationFactor, gpuImg.getDimensions()[0], gpuImg
 						.getDimensions()[1], gpuImg.getDimensions()[2], longPointerImg,
 				longPointerPSF, longPointerOutput, longPointerNormal, l_context, l_queue,
 				l_device);

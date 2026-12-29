@@ -75,6 +75,7 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 	final int numberOfIterations;
 	final float regularizationFactor;
 	final boolean nonCirculant;
+	boolean accelerate = false;
 	final Map<CLIJx, ClearCLBuffer> psfPushed = new ConcurrentHashMap<>(); // Keeps track of PSF pushed per CLIJ2 instance
 	final CLIJxPool clijxPool;
 	final RandomAccessibleInterval<P> psf;
@@ -231,7 +232,7 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 				// Push one psf buffer per CLIJ2 only; each CLIJ2 is used by one cell at a time
 				psfPushed.computeIfAbsent(clijx, c -> c.push(psf));
 
-				DeconvolveRichardsonLucyFFT.deconvolveRichardsonLucyFFT(clijx, input, psfPushed.get(clijx), output, numberOfIterations, regularizationFactor, nonCirculant);
+				DeconvolveRichardsonLucyFFT.deconvolveRichardsonLucyFFT(clijx, input, psfPushed.get(clijx), output, numberOfIterations, regularizationFactor, nonCirculant, accelerate);
 
 				// convert CLBuffer result to RAI
 				// at this point the result contains the padded area
@@ -288,6 +289,7 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 		private int numberOfIterations = 100;
 		private float regularizationFactor = 0.0f;
 		private boolean nonCirculant = true;
+		private boolean accelerate = false;
 
 		/**
 		 * Sets the source image to deconvolve.
@@ -384,6 +386,17 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 		}
 
 		/**
+		 * Sets whether to use Biggs-Andrews acceleration (3 more image-sized GPU buffers per cell).
+		 *
+		 * @param accelerate if true, uses Biggs-Andrews acceleration
+		 * @return the builder
+		 */
+		public Builder accelerate(boolean accelerate) {
+			this.accelerate = accelerate;
+			return this;
+		}
+
+		/**
 		 * Builds the deconvolver.
 		 *
 		 * @return a new {@link Clij2RichardsonLucyImglib2Cache} instance
@@ -395,7 +408,7 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 			if (psf == null) throw new IllegalArgumentException("A point spread function has to be specified");
 			if (pool == null) pool = CLIJxPool.getInstance();
 
-			return new Clij2RichardsonLucyImglib2Cache<>(
+			Clij2RichardsonLucyImglib2Cache<FloatType, ? extends RealType<?>, ? extends RealType<?>> op = new Clij2RichardsonLucyImglib2Cache<>(
 					source,
 					pool,
 					psf,
@@ -404,6 +417,8 @@ public class Clij2RichardsonLucyImglib2Cache<T extends RealType<T> & NativeType<
 					regularizationFactor,
 					nonCirculant
 			);
+			op.accelerate = accelerate;
+			return op;
 		}
 	}
 

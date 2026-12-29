@@ -94,6 +94,9 @@ public class RichardsonLucyCommand extends ContextCommand {
 	@Parameter(label = "Regularization factor", description = "Total variation; 0 = off", min = "0", persist = false)
 	private float regularization = 0.0002f;
 
+	@Parameter(label = "Accelerate (Biggs-Andrews)", description = "About the same result in far fewer iterations; 3 more image-sized GPU buffers", persist = false)
+	private boolean accelerate = false;
+
 	@Parameter(label = "Device", description = "Auto, or a device as listed in the GUI's device list", persist = false)
 	private String device = "Auto";
 
@@ -128,6 +131,7 @@ public class RichardsonLucyCommand extends ContextCommand {
 		model.setWarningListener(warnings::add);
 		model.setIterations(iterations);
 		model.setRegularizaitonFactor(regularization);
+		model.setAccelerate(accelerate);
 		model.setXYSpacing(xySpacing);
 		model.setZSpacing(zSpacing);
 		model.setNA(numericalAperture);
@@ -242,7 +246,7 @@ public class RichardsonLucyCommand extends ContextCommand {
 			for (int d = 0; d < 3; d++) psfSize[d] = Math.max(psfSize[d], p.dimension(d));
 		}
 		CellPlanner.Plan plan = CellPlanner.plan(volume, psfSize, new long[] { 10, 10, 10 },
-			(long) (budgetGB * (1L << 30)), maxAllocation, CellPlanner.DEFAULT_MEMORY_FACTOR, 1.0,
+			(long) (budgetGB * (1L << 30)), maxAllocation, CellPlanner.memoryFactor(accelerate), 1.0,
 			CellPlanner.DEFAULT_Z_SPLIT_PENALTY);
 		log.info("Deconvolution: " + plan.describe().replace('\n', ' '));
 		if (!plan.feasible) throw new IllegalStateException(plan.describe().replace('\n', ' '));
