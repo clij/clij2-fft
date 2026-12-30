@@ -259,8 +259,9 @@ jobs:
 
   commit-natives:
     needs: build-natives
-    # macOS for lipo, which merges the two Mac builds into one universal library for Python
-    runs-on: macos-latest
+    # Linux, with LLVM's llvm-lipo to merge the two Mac builds into one universal library for
+    # Python (macOS arm64 runners are often unavailable for long stretches)
+    runs-on: ubuntu-latest
     # Only commit if natives were built and we're on a main branch
     if: |
       always() && 
@@ -280,6 +281,11 @@ jobs:
         with:
           path: downloaded-natives/
 
+      - name: Install llvm-lipo
+        run: |
+          command -v llvm-lipo || { sudo apt-get update -qq && sudo apt-get install -y -qq llvm; }
+          llvm-lipo -version
+
       - name: Reorganize and commit natives
         run: |
           for artifact_dir in downloaded-natives/natives-*; do
@@ -292,7 +298,10 @@ jobs:
 
           mkdir -p lib/macosx-universal2
           for f in libclij2fft.dylib libclFFT.2.dylib; do
-            lipo -create -output lib/macosx-universal2/$f lib/macosx-x86_64/$f lib/macosx-arm64/$f
+            llvm-lipo -create -output lib/macosx-universal2/$f lib/macosx-x86_64/$f lib/macosx-arm64/$f
+            # it must hold both architectures
+            llvm-lipo -info lib/macosx-universal2/$f
+            llvm-lipo lib/macosx-universal2/$f -verify_arch x86_64 arm64
           done
           
           git add lib/
