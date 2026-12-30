@@ -1,4 +1,6 @@
-## Install from PIP
+# clij2-fft in Python
+
+## Install with pip
 
 ```pip install clij2-fft```  
 
@@ -33,6 +35,6 @@ If you would like to develop and improve the Python version, you will require th
 
 The Python wrapper uses [ctypes](https://docs.python.org/3/library/ctypes.html).
 
-The code to create the wrapper is [here](./python/clij2fft/libs.py).
+The code to create the wrapper is [here](../../python/clij2fft/libs.py).
 
-An example that uses the wrapper is [here](./python/interactive%20tests/test_richardson_lucy.py).
+An example that uses the wrapper is [here](../../python/interactive%20tests/test_richardson_lucy.py).

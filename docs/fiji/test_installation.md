@@ -1,11 +1,13 @@
-## Test Clij 3D Deconvolution GUI with Fiji
+## Test the CLIJ 3D Deconvolution GUI in Fiji
 
-### Add clij2-fft update site or build from source
+### Add the update sites
 
-Add the following update sites:
+Add the following update sites (`Help > Update...`, then `Manage Update Sites`):
 * clijx-deconvolution
 * clij2
 * clij
+
+To build from source instead, see the [build instructions](../buildlibs/build.md).
 
 ### Get bars test image
 
@@ -13,17 +15,17 @@ The bars test image can be found [here](https://www.dropbox.com/scl/fo/49jvlu3cp
 
 ###  Open CLIJ 3D Deconvolution Plugin
 
-If you have many plugins installed you will have to scroll to near the bottom of the plugin menu then choose ```CLIJ->Deconvolution->CLIJ 3D Deconvolution GUI```  
+Choose ```Plugins > CLIJ > Deconvolution > CLIJ 3D Deconvolution (GUI)```. With many plugins installed, CLIJ is near the bottom of the Plugins menu; you can also type "CLIJ 3D Deconvolution" in Fiji's search bar.
 
 ![image](https://github.com/user-attachments/assets/8b3584b4-d4d2-41b2-b17d-6a6a7cdb8131)
 
 ###  Deconvolve Bars Image 
 
-Open the bars image and the bars PSF then choose them on the ```Input Image``` and ```Input PSF``` Combo Boxes.  Press run...  
+Open the bars image and the bars PSF. Choose the bars image as the ```Input image```, and on the ```Measured``` tab choose the bars PSF as the ```PSF image```. Press ```Run```.
 
-A deconvolved image should appear.  Scroll through the z stack and compare to the orginal to confirm the deconvolution did run (if an error occurs the image may be empty or may be exactly equal to the original)  
+A deconvolved image should appear. Scroll through the z stack and compare it to the original. If the deconvolution fails, the log at the bottom of the window says why.
 
-Feel free to play with the options.  The GUI has not been extensively tested yet and there will be more testing and documentation to come... 
+Feel free to try the options: hovering over one shows what it does, and the log describes each run.
 
 ![image](https://github.com/user-attachments/assets/172d083d-7fbd-4817-8460-8b978d98cfd9)
 

@@ -10,27 +10,25 @@ There are many GPU deconvolution projects in Python, which are probably easier t
 
 Currently, most of the focus has been on an implementation of Richardson-Lucy Deconvolution that includes non-circulant edge handling and total variation regularization. We found this particularly useful in deconvolving images from instruments with extended PSFs, for which the classic version of Richardson-Lucy sometimes produces ringing at high iteration numbers. See an example [here](https://forum.image.sc/t/deconvolution-minimizing-edge-artifacts/69828/2).
 
-Latest features and updates are tracked in the [Release Log](https://clij.github.io/clij2-fft/docs/releaselog), though this code is still in very early development. If you are experimenting with this codebase, please feel free to submit an issue or ping us on the [Imaging Forum](https://forum.image.sc/).
+Latest features and updates are tracked in the [Release Log](https://clij.github.io/clij2-fft/docs/releaselog). The code is still in beta; if you are experimenting with it, please submit an issue or ask on the [Image.sc Forum](https://forum.image.sc/).
 
 The clij2-fft project is built upon [clFFT](https://github.com/arrayfire/clFFT).
 
-# Fiji Update Site
+## Fiji
 
-If you are looking to work with Clij2-fft deconvolution in Fiji, please follow [these instructions](./docs/fiji/test_installation.md).
+To use clij2-fft deconvolution in Fiji, follow [these instructions](./docs/fiji/test_installation.md).
 
 ## Python
 
-The Python version is now available on [PyPI](https://pypi.org/project/clij2-fft/).
+The Python version is on [PyPI](https://pypi.org/project/clij2-fft/) (`pip install clij2-fft`); its code is in the `python` sub-directory. See [these installation instructions](./docs/python/clij-fft-python.md). This [Python example](./python/interactive%20tests/test_richardson_lucy.py) shows basic use, and this [Dask example](./python/interactive%20tests/test_richardson_lucy_dask.py) shows how to deconvolve large images in chunks.
 
-If you are a Python programmer, take a look at the `python` sub-directory for the experimental Python distribution. See [these installation instructions](./docs/python/clij-fft-python.md), and also this [Python example](./python/interactive tests/test_richardson_lucy.py) may be helpful. In addition, if you are deconvolving large images, this [Dask example](./python/interactive tests/test_richardson_lucy_dask.py) may be useful.
-
-Please note that thus far, only a small subset of potential algorithms have been implemented. For example, we have implemented 3D deconvolution but not 2D, and 2D FFT but not 3D. If you are in need of a particular FFT flavor or FFT-based algorithm, please ask questions on the forum. We can prioritize future work based on that feedback and also help others implement additional algorithms.
+Please note that thus far, only a small subset of potential algorithms have been implemented. For example, deconvolution is implemented for 3D images but not 2D. If you are in need of a particular FFT flavor or FFT-based algorithm, please ask questions on the forum. We can prioritize future work based on that feedback and also help others implement additional algorithms.
 
 ## Java and ImageJ
 
 clij2-fft requires [clij2](https://clij.github.io) and clij update sites. Follow [these instructions](https://clij.github.io/clij2-docs/installationInFiji) to install clij2. You will also need to add the `clijx-deconvolution` update site.
 
-You can then access Richardson-Lucy Deconvolution via the CLIJ2-assistant, as shown in [this video](./docs/deconvolution/clij-decon.mp4).
+You can then run Richardson-Lucy deconvolution from `Plugins > CLIJ > Deconvolution > CLIJ 3D Deconvolution (GUI)`; see [these instructions](./docs/fiji/test_installation.md). It can also be run from the CLIJ2-assistant, as shown in [this video](./docs/deconvolution/clij-decon.mp4).
 
 To build the code, follow [these instructions](./docs/buildlibs/build.md).
 
