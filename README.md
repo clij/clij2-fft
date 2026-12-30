@@ -8,7 +8,7 @@ The clij2-fft project provides fast, easy-to-use 2D/3D FFT and FFT-based algorit
 
 There are many GPU deconvolution projects in Python, which are probably easier to use for Python programmers. clij2-fft is available in Python but is also designed so the same code can be called from Java (or from C++). Thus, the build process is a bit more complex than for Python-only implementations.
 
-Currently, most of the focus has been on an implementation of Richardson-Lucy Deconvolution that includes non-circulant edge handling and total variation regularization. We found this particularly useful in deconvolving images from instruments with extended PSFs, for which the classic version of Richardson-Lucy sometimes produces ringing at high iteration numbers. See an example [here](https://forum.image.sc/t/deconvolution-minimizing-edge-artifacts/69828/2).
+Currently, most of the focus has been on an implementation of Richardson-Lucy Deconvolution that includes non-circulant edge handling and total variation regularization. We found this particularly useful in deconvolving images from instruments with extended PSFs, for which the classic version of Richardson-Lucy sometimes produces ringing at high iteration numbers. See an example [here](https://forum.image.sc/t/deconvolution-minimizing-edge-artifacts/69828/2). [This page](./docs/deconvolution/RichardsonLucy.md) describes the algorithm, its regularization and its acceleration option.
 
 Latest features and updates are tracked in the [Release Log](https://clij.github.io/clij2-fft/docs/releaselog). The code is still in beta; if you are experimenting with it, please submit an issue or ask on the [Image.sc Forum](https://forum.image.sc/).
 

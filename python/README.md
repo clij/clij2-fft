@@ -11,6 +11,12 @@ from clij2fft.richardson_lucy import richardson_lucy_nc
 decon_clij2=richardson_lucy_nc(im,psf,100,0.0002)
 ```
 
+With Biggs-Andrews acceleration (version 0.32 and later), about a quarter of the iterations gives a similar result ([details](https://github.com/clij/clij2-fft/blob/master/docs/deconvolution/RichardsonLucy.md))
+
+```
+decon_clij2=richardson_lucy_nc(im,psf,25,0.0002,accelerate=True)
+```
+
 or, for large images that need to be split into chunks, with dask
 
 ```
