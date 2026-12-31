@@ -93,6 +93,7 @@ def richardson_lucy(img, psf, numiterations, regularizationfactor=0, first_guess
         psf ([type]): point spread function 
         numiterations ([type]): [description]
         regularizationfactor ([type]): used for total varation noise regularization
+        first_guess (numpy array, optional): the starting estimate, the shape of img. Defaults to the image itself.
         lib ([type], optional): pass in if clfft lib is already initialized
         accelerate (bool, optional): use Biggs-Andrews acceleration: about the same result in far fewer iterations,
             for 3 more image-sized GPU buffers. Defaults to False.
@@ -122,12 +123,15 @@ def richardson_lucy(img, psf, numiterations, regularizationfactor=0, first_guess
     # normalization factor for edge smoothing (all ones means no edge normalization)
     normal=np.ones(img.shape).astype(np.float32)
     
-    # memory for result
+    # memory for result: the first guess (default the image), padded the same way as the image
     if (first_guess is None):
         result = np.copy(img)
     else:
-        print('copy first guess')
-        result = np.copy(normal)
+        first_guess = np.asarray(first_guess, dtype=np.float32)
+        if first_guess.shape != tuple(original_size):
+            raise ValueError(f"first_guess has shape {first_guess.shape}, the image {tuple(original_size)}")
+        result, _ = pad(first_guess, extended_size, 'reflect')
+        result = np.ascontiguousarray(result, dtype=np.float32)
 
     # if the lib wasn't passed get it
     if (lib==None):
