@@ -8,9 +8,10 @@ There is both a python version and a java version and the exact set of features 
 
 # Python
 
-## 0.32 (not yet released)
+## 0.32 (2026-12-31)
 
 1.  Biggs-Andrews acceleration: `accelerate=True` on `richardson_lucy`, `richardson_lucy_nc` and `richardson_lucy_dask`. It reaches about the same result as plain Richardson-Lucy in a quarter to a fifth of the iterations (on test images, 22 accelerated iterations matched 100 plain ones), for 3 more image-sized GPU buffers. It also reaches the stage where noise is amplified sooner, so lower the number of iterations when it is on.
+2.  Fixed: `richardson_lucy` ignored `first_guess` (it started from ones); it now starts from `first_guess` when one is given.
 
 ## 0.31 (2026-12-07)
 
