@@ -27,7 +27,11 @@ A deconvolved image should appear. Scroll through the z stack and compare it to 
 
 Feel free to try the options: hovering over one shows what it does, and the log describes each run.
 
-![image](https://github.com/user-attachments/assets/172d083d-7fbd-4817-8460-8b978d98cfd9)
+![The GUI after a run](images/gui_after_run.png)
+
+![Bars input and deconvolved](images/bars_input_vs_deconvolved_xy.png)
+
+More on the options: [CLIJ 3D Deconvolution GUI](deconvolution-gui.md).
 
 
 
