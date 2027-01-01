@@ -16,7 +16,7 @@ The clij2-fft project is built upon [clFFT](https://github.com/arrayfire/clFFT).
 
 ## Fiji
 
-To use clij2-fft deconvolution in Fiji, follow [these instructions](./docs/fiji/test_installation.md).
+To install clij2-fft deconvolution in Fiji and try it on a test image, follow [these instructions](./docs/fiji/test_installation.md). The options are described on the [CLIJ 3D Deconvolution GUI](./docs/fiji/deconvolution-gui.md) page.
 
 ## Python
 
@@ -28,7 +28,7 @@ Please note that thus far, only a small subset of potential algorithms have been
 
 clij2-fft requires [clij2](https://clij.github.io) and clij update sites. Follow [these instructions](https://clij.github.io/clij2-docs/installationInFiji) to install clij2. You will also need to add the `clijx-deconvolution` update site.
 
-You can then run Richardson-Lucy deconvolution from `Plugins > CLIJ > Deconvolution > CLIJ 3D Deconvolution (GUI)`; see [these instructions](./docs/fiji/test_installation.md). It can also be run from the CLIJ2-assistant, as shown in [this video](./docs/deconvolution/clij-decon.mp4).
+You can then run Richardson-Lucy deconvolution from `Plugins > CLIJ > Deconvolution > CLIJ 3D Deconvolution (GUI)`; see the [GUI page](./docs/fiji/deconvolution-gui.md). It can also be run from the CLIJ2-assistant, as shown in [this video](./docs/deconvolution/clij-decon.mp4).
 
 To build the code, follow [these instructions](./docs/buildlibs/build.md).
 

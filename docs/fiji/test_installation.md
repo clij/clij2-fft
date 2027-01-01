@@ -1,5 +1,7 @@
 ## Test the CLIJ 3D Deconvolution GUI in Fiji
 
+This page covers installing and a first test. The options are described on the [CLIJ 3D Deconvolution GUI](deconvolution-gui.md) page.
+
 ### Add the update sites
 
 Add the following update sites (`Help > Update...`, then `Manage Update Sites`):
